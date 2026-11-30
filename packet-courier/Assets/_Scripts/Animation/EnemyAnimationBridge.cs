@@ -49,6 +49,7 @@ public class EnemyAnimationBridge : MonoBehaviour
 
     private Enemy_Patrol _patrolEnemy;
     private Enemy_Flying _flyingEnemy;
+    private Enemy_Worm _wormEnemy;
     private Enemy_GlitchPhantom _phantomEnemy;
     private Enemy_FirewallTurret _turretEnemy;
     private IEnemyDamageable _genericEnemy;
@@ -77,6 +78,7 @@ public class EnemyAnimationBridge : MonoBehaviour
         {
             _patrolEnemy = enemyController as Enemy_Patrol;
             _flyingEnemy = enemyController as Enemy_Flying;
+            _wormEnemy = enemyController as Enemy_Worm;
             _phantomEnemy = enemyController as Enemy_GlitchPhantom;
             _turretEnemy = enemyController as Enemy_FirewallTurret;
             _genericEnemy = enemyController as IEnemyDamageable;
@@ -88,6 +90,9 @@ public class EnemyAnimationBridge : MonoBehaviour
 
         _flyingEnemy = GetComponent<Enemy_Flying>();
         if (_flyingEnemy != null) { enemyController = _flyingEnemy; _genericEnemy = _flyingEnemy; return; }
+
+        _wormEnemy = GetComponent<Enemy_Worm>();
+        if (_wormEnemy != null) { enemyController = _wormEnemy; _genericEnemy = _wormEnemy; return; }
 
         _phantomEnemy = GetComponent<Enemy_GlitchPhantom>();
         if (_phantomEnemy != null) { enemyController = _phantomEnemy; _genericEnemy = _phantomEnemy; return; }
@@ -107,6 +112,7 @@ public class EnemyAnimationBridge : MonoBehaviour
         if (animator == null) return;
         if (_patrolEnemy != null && _patrolEnemy.customSpriteAnimator == null) _patrolEnemy.customSpriteAnimator = animator;
         if (_flyingEnemy != null && _flyingEnemy.customSpriteAnimator == null) _flyingEnemy.customSpriteAnimator = animator;
+        if (_wormEnemy != null && _wormEnemy.customSpriteAnimator == null) _wormEnemy.customSpriteAnimator = animator;
         if (_phantomEnemy != null && _phantomEnemy.customSpriteAnimator == null) _phantomEnemy.customSpriteAnimator = animator;
         if (_turretEnemy != null && _turretEnemy.customSpriteAnimator == null) _turretEnemy.customSpriteAnimator = animator;
     }
@@ -115,6 +121,7 @@ public class EnemyAnimationBridge : MonoBehaviour
     {
         if (_patrolEnemy != null) _lastHp = _patrolEnemy.hitPoints;
         else if (_flyingEnemy != null) _lastHp = _flyingEnemy.hitPoints;
+        else if (_wormEnemy != null) _lastHp = _wormEnemy.hitPoints;
         else if (_phantomEnemy != null) _lastHp = _phantomEnemy.hitPoints;
         else if (_turretEnemy != null) _lastHp = _turretEnemy.hitPoints;
     }
@@ -130,6 +137,10 @@ public class EnemyAnimationBridge : MonoBehaviour
         else if (_flyingEnemy != null)
         {
             UpdateFlyingEnemy();
+        }
+        else if (_wormEnemy != null)
+        {
+            UpdateWormEnemy();
         }
         else if (_phantomEnemy != null)
         {
@@ -199,6 +210,34 @@ public class EnemyAnimationBridge : MonoBehaviour
             case Enemy_Flying.State.Recovery: return recoveryState;
             case Enemy_Flying.State.Stunned: return hurtState;
             case Enemy_Flying.State.Dead: return deathState;
+            default: return patrolState;
+        }
+    }
+
+    private void UpdateWormEnemy()
+    {
+        int stateIdx = (int)_wormEnemy.currentState;
+        if (stateIdx != _lastStateIndex)
+        {
+            _lastStateIndex = stateIdx;
+            string targetState = MapWormState(_wormEnemy.currentState);
+            PlaySmartState(targetState);
+        }
+        _lastHp = _wormEnemy.hitPoints;
+    }
+
+    private string MapWormState(Enemy_Worm.State state)
+    {
+        switch (state)
+        {
+            case Enemy_Worm.State.Idle: return idleState;
+            case Enemy_Worm.State.Patrol: return _wormEnemy.stationary ? idleState : patrolState;
+            case Enemy_Worm.State.Chase: return chaseState;
+            case Enemy_Worm.State.Windup: return windupState;
+            case Enemy_Worm.State.Attack: return attackState;
+            case Enemy_Worm.State.Recovery: return recoveryState;
+            case Enemy_Worm.State.Stunned: return hurtState;
+            case Enemy_Worm.State.Dead: return deathState;
             default: return patrolState;
         }
     }

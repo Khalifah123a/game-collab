@@ -303,6 +303,8 @@ public static class StageParkourGenerator
 
         CreateSolidGround(ground, "Ground_Descent_1", new Vector3(156f, -15.5f, 0f), 7.0f, 2.0f, layer);
 
+        CreateEnemyWorm(enemies, "Enemy_Worm_S1_Descent", new Vector3(156f, -14.5f, 0f), new Vector2(-2.2f, 0f), new Vector2(2.2f, 0f));
+
         CreateDataBit(items, new Vector3(156f, -13.7f, 0f));
 
         // Spike gap between x=160 and 165 requiring jump/dash!
@@ -419,7 +421,7 @@ public static class StageParkourGenerator
 
         CreateSolidGround(ground, "Ground_S2_Trench_2", new Vector3(100f, -18.0f, 0f), 18f, 2.0f, layer);
 
-        CreateEnemyPatrol(enemies, "Enemy_Patrol_Trench_2", new Vector3(100f, -17.0f, 0f), new Vector2(-5f, 0f), new Vector2(5f, 0f));
+        CreateEnemyWorm(enemies, "Enemy_Worm_Trench_2", new Vector3(100f, -17.0f, 0f), new Vector2(-5f, 0f), new Vector2(5f, 0f));
 
         CreateDataBit(items, new Vector3(95f, -16.2f, 0f));
 
@@ -631,7 +633,7 @@ public static class StageParkourGenerator
 
         CreateSolidGround(ground, "Ground_S3_Island_Mid", new Vector3(218f, -13.0f, 0f), 9.0f, 2.0f, layer);
 
-        CreateEnemyPatrol(enemies, "Enemy_Patrol_S3_2", new Vector3(218f, -12.0f, 0f), new Vector2(-3f, 0f), new Vector2(3f, 0f));
+        CreateEnemyWorm(enemies, "Enemy_Worm_S3_Mid", new Vector3(218f, -12.0f, 0f), new Vector2(-3f, 0f), new Vector2(3f, 0f));
 
         CreateDataBit(items, new Vector3(215f, -11.2f, 0f));
 
@@ -916,6 +918,8 @@ public static class StageParkourGenerator
 
         var ep = go.GetComponent<Enemy_Patrol>();
 
+        ep.SetHome(pos);
+
         ep.pointA = pointA;
 
         ep.pointB = pointB;
@@ -938,9 +942,37 @@ public static class StageParkourGenerator
 
         var ef = go.GetComponent<Enemy_Flying>();
 
+        ef.SetHome(pos);
+
         ef.patrolRadius = radius;
 
         ef.patrolSpeed = 1.6f;
+
+        return go;
+
+    }
+
+    public static GameObject CreateEnemyWorm(Transform parent, string name, Vector3 pos, Vector2 pointA, Vector2 pointB)
+
+    {
+
+        var go = new GameObject(name, typeof(Rigidbody2D), typeof(BoxCollider2D), typeof(SpriteRenderer), typeof(Enemy_Worm));
+
+        go.transform.SetParent(parent, false);
+
+        go.transform.position = pos;
+
+        var ew = go.GetComponent<Enemy_Worm>();
+
+        ew.SetHome(pos);
+
+        ew.pointA = pointA;
+
+        ew.pointB = pointB;
+
+        ew.patrolSpeed = 1.9f;
+
+        ew.damageAmount = 18f;
 
         return go;
 

@@ -5,10 +5,10 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Tactical Cyberpunk Conversation & Quest Dialogue UI with handcrafted pixel-art visuals.
-/// Sibling systems (quests, shop, safe zones) attach their behaviour to the per-choice
-/// callback handed to <see cref="Show"/>; this panel never opens gameplay UI on its own.
-/// Adheres strictly to the zero-emoji anti-slop hardware aesthetic.
+/// Hand-Drawn Cyberpunk Dialogue UI showcasing UI_UX/Dialogue/Dialog_Box,
+/// overlapping jagged Info_2 speaker nameplate, framed speaker portrait,
+/// and hand-drawn Dialog_Choice / Dialog_Choice_Hover choice cards.
+/// Preserves all public members &amp; callbacks for NPC_Base, quests, and tests.
 /// </summary>
 [DefaultExecutionOrder(200)]
 public class DialogUI : MonoBehaviour
@@ -18,10 +18,14 @@ public class DialogUI : MonoBehaviour
     /// <summary>Static guard so only one interaction is ever active at a time.</summary>
     public static bool IsOpen => Instance != null && Instance._isOpen;
 
+    private static readonly Color ColInkDark = new Color32(0, 22, 34, 255);
+    private static readonly Color ColElectricCyan = new Color32(0, 217, 255, 255);
+    private static readonly Color ColNeonMint = new Color32(54, 245, 155, 255);
+
     [Header("Style")]
-    public int speakerFontSize = 18;
-    public int bodyFontSize = 14;
-    public int choiceFontSize = 12;
+    public int speakerFontSize = 24;
+    public int bodyFontSize = 22;
+    public int choiceFontSize = 19;
     [Range(1, 6)] public int maxChoices = 4;
 
     public int ChoiceCount => _isOpen ? _choiceCount : 0;
@@ -32,18 +36,25 @@ public class DialogUI : MonoBehaviour
     private readonly List<Button> _buttons = new List<Button>();
     private readonly List<Text> _buttonLabels = new List<Text>();
     private readonly List<Image> _buttonImgs = new List<Image>();
+
     private RectTransform _panel;
+    private CanvasGroup _panelCanvasGroup;
     private Image _portraitImg;
     private Text _speaker;
     private Text _body;
     private Text _statusTag;
     private Text _dismissHint;
+
+    private Sprite _sprChoiceNormal;
+    private Sprite _sprChoiceHover;
+
     private bool _isOpen;
     private int _choiceCount;
     private int _selected = -1;
     private Action<int> _onChoose;
     private object _owner;
     private PlayerController _held;
+    private float _openAnimElapsed = 1f;
 
     public static DialogUI Ensure()
     {
@@ -82,9 +93,15 @@ public class DialogUI : MonoBehaviour
         {
             string up = _speaker.text;
             bool isTerm = up.Contains("TERMINAL") || up.Contains("BOARD") || up.Contains("QUIZ") || up.Contains("SYSTEM");
-            _portraitImg.sprite = isTerm
-                ? PixelUIKit.GetIcon("terminal")
-                : CyberOpeningAndTutorialUI.GetOperatorPortraitSprite();
+            bool isCourier = up.Contains("COURIER") || up.Contains("KURIR");
+            Sprite courierSpr = Resources.Load<Sprite>("UI_UX/Loading/Chibi_Loading_1");
+
+            if (isTerm)
+                _portraitImg.sprite = PixelUIKit.GetIcon("terminal");
+            else if (isCourier && courierSpr != null)
+                _portraitImg.sprite = courierSpr;
+            else
+                _portraitImg.sprite = CyberOpeningAndTutorialUI.GetOperatorPortraitSprite();
         }
 
         if (_dismissHint != null)
@@ -94,6 +111,10 @@ public class DialogUI : MonoBehaviour
 
         LayoutChoices();
         _panel.gameObject.SetActive(true);
+        _openAnimElapsed = 0f;
+        if (_panelCanvasGroup != null) _panelCanvasGroup.alpha = 0f;
+        _panel.anchoredPosition = new Vector2(0f, -28f);
+
         _isOpen = true;
         Freeze();
         AudioManager.PlayNPCTalk();
@@ -157,6 +178,30 @@ public class DialogUI : MonoBehaviour
     private void Update()
     {
         if (!_isOpen) return;
+
+        // Smooth 0.16s slide-up + fade-in reveal on open
+        if (_openAnimElapsed < 0.16f && _panel != null)
+        {
+            _openAnimElapsed += Time.unscaledDeltaTime;
+            float u = Mathf.Clamp01(_openAnimElapsed / 0.16f);
+            float easeOut = 1f - (1f - u) * (1f - u);
+            if (_panelCanvasGroup != null) _panelCanvasGroup.alpha = easeOut;
+            _panel.anchoredPosition = new Vector2(0f, Mathf.Lerp(-28f, 0f, easeOut));
+        }
+        else if (_panel != null)
+        {
+            if (_panelCanvasGroup != null) _panelCanvasGroup.alpha = 1f;
+            _panel.anchoredPosition = Vector2.zero;
+        }
+
+        // Gentle pulse on dismiss hint when there are no choices
+        if (_dismissHint != null && _dismissHint.gameObject.activeSelf)
+        {
+            Color hc = _dismissHint.color;
+            hc.a = 0.60f + 0.40f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 5.2f));
+            _dismissHint.color = hc;
+        }
+
         var input = InputManager.Instance;
         if (input != null)
         {
@@ -181,7 +226,7 @@ public class DialogUI : MonoBehaviour
             }
             else if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
             {
-                SelectChoice((_selected <= 0 ? _choiceCount - 1 : _selected - 1));
+                SelectChoice(_selected <= 0 ? _choiceCount - 1 : _selected - 1);
                 AudioManager.PlayUIClick();
             }
         }
@@ -217,8 +262,8 @@ public class DialogUI : MonoBehaviour
             var bodyRt = _body.GetComponent<RectTransform>();
             if (bodyRt != null)
             {
-                bodyRt.anchorMin = new Vector2(0.17f, _choiceCount > 0 ? 0.45f : 0.20f);
-                bodyRt.anchorMax = new Vector2(0.955f, 0.77f);
+                bodyRt.anchorMin = new Vector2(0.195f, _choiceCount > 0 ? 0.48f : 0.20f);
+                bodyRt.anchorMax = new Vector2(0.955f, 0.82f);
                 bodyRt.offsetMin = Vector2.zero;
                 bodyRt.offsetMax = Vector2.zero;
             }
@@ -229,9 +274,8 @@ public class DialogUI : MonoBehaviour
         for (int i = 0; i < _buttons.Count; i++)
         {
             var rt = _buttons[i].GetComponent<RectTransform>();
-            int orderFromTop = i;
-            float yTop = 1f - orderFromTop * slot;
-            float yBot = 1f - (orderFromTop + 1) * slot;
+            float yTop = 1f - i * slot;
+            float yBot = 1f - (i + 1) * slot;
 
             rt.anchorMin = new Vector2(0f, yBot);
             rt.anchorMax = new Vector2(1f, yTop);
@@ -251,15 +295,17 @@ public class DialogUI : MonoBehaviour
 
         if (selected)
         {
-            img.sprite = PixelUIKit.GetSteppedSprite("btn_dialog_hover", 48, 32, new Color32(20, 36, 56, 250), PixelUIKit.Cyan, new Color32(10, 20, 32, 255), 2);
+            img.sprite = _sprChoiceHover
+                         ?? PixelUIKit.GetSteppedSprite("btn_dlg_h_fb", 48, 32, Color.white, ColElectricCyan, PixelUIKit.Crimson, 2);
             if (index < _buttonLabels.Count && _buttonLabels[index] != null)
-                _buttonLabels[index].color = PixelUIKit.Cyan;
+                _buttonLabels[index].color = ColInkDark;
         }
         else
         {
-            img.sprite = PixelUIKit.GetSteppedSprite("btn_dialog_norm", 48, 32, new Color32(14, 22, 36, 245), PixelUIKit.BorderSlate, new Color32(8, 12, 20, 255), 2);
+            img.sprite = _sprChoiceNormal
+                         ?? PixelUIKit.GetSteppedSprite("btn_dlg_n_fb", 48, 32, new Color32(12, 20, 32, 242), ColElectricCyan, Color.black, 2);
             if (index < _buttonLabels.Count && _buttonLabels[index] != null)
-                _buttonLabels[index].color = PixelUIKit.TextWhite;
+                _buttonLabels[index].color = Color.white;
         }
     }
 
@@ -271,90 +317,128 @@ public class DialogUI : MonoBehaviour
 
         var scaler = gameObject.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1280, 720);
+        scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.matchWidthOrHeight = 0.5f;
 
         gameObject.AddComponent<GraphicRaycaster>();
         EnsureEventSystem();
 
-        // Dialogue Box: lower third of screen with hard RectMask2D so text never overflows outside
-        _panel = Stretch("DialogPanel", transform, new Vector2(0.10f, 0.05f), new Vector2(0.90f, 0.48f));
-        _panel.gameObject.AddComponent<RectMask2D>();
-        PixelUIKit.CreateSteppedPanel(
-            _panel,
-            "PanelBackdrop",
-            Vector2.zero,
-            Vector2.one,
-            PixelUIKit.CardDark,
-            PixelUIKit.BorderSlate,
-            PixelUIKit.CyanDark,
-            5);
+        // Load UI_UX/Dialogue & MainMenu Info_2 assets
+        var sprDialogBox = Resources.Load<Sprite>("UI_UX/Dialogue/Dialog_Box");
+        var sprInfo2 = Resources.Load<Sprite>("UI_UX/MainMenu/Info_2");
+        _sprChoiceNormal = Resources.Load<Sprite>("UI_UX/Dialogue/Dialog_Choice");
+        _sprChoiceHover = Resources.Load<Sprite>("UI_UX/Dialogue/Dialog_Choice_Hover");
 
-        // Header Tab with Speaker & Transmission Status
-        var headerTab = Stretch("HeaderTab", _panel, new Vector2(0.03f, 0.82f), new Vector2(0.97f, 0.96f));
-        var iconBox = Stretch("SpeakerIcon", headerTab, new Vector2(0f, 0.15f), new Vector2(0.04f, 0.85f));
-        var iconImg = iconBox.gameObject.AddComponent<Image>();
-        iconImg.sprite = PixelUIKit.GetIcon("terminal");
-        iconImg.color = PixelUIKit.Cyan;
-        iconImg.preserveAspect = true;
+        // Lower-third Dialogue Panel WITHOUT RectMask2D so wavy cyan borders & overlapping ribbon stay unclipped
+        _panel = Stretch("DialogPanel", transform, new Vector2(0.075f, 0.032f), new Vector2(0.925f, 0.425f));
+        _panelCanvasGroup = _panel.gameObject.AddComponent<CanvasGroup>();
 
-        _speaker = Label("Speaker", headerTab, new Vector2(0.05f, 0f), new Vector2(0.65f, 1f), speakerFontSize, TextAnchor.MiddleLeft, false);
-        _speaker.fontStyle = FontStyle.Bold;
-        _speaker.color = PixelUIKit.Cyan;
+        var boxImg = Stretch("DialogBoxFrame", _panel, Vector2.zero, Vector2.one).gameObject.AddComponent<Image>();
+        boxImg.sprite = sprDialogBox
+                        ?? PixelUIKit.GetSteppedSprite("dlg_box_fb", 64, 64, new Color32(14, 16, 20, 244), ColElectricCyan, Color.black, 4, 12);
+        boxImg.preserveAspect = false;
+        boxImg.color = Color.white;
+        boxImg.raycastTarget = true;
 
-        _statusTag = Label("StatusTag", headerTab, new Vector2(0.65f, 0f), new Vector2(0.98f, 1f), 10, TextAnchor.MiddleRight, true);
-        _statusTag.text = "// COMMS LINK [ONLINE]";
-        _statusTag.color = PixelUIKit.TextDim;
+        var boxWave = boxImg.gameObject.AddComponent<UIWaterWaveEffect>();
+        boxWave.edgeOnly = true;
+        boxWave.segmentsX = 28;
+        boxWave.segmentsY = 8;
+        boxWave.amplitudeY = 2.4f;
+        boxWave.amplitudeX = 1.6f;
+        boxWave.frequencyX = 14f;
+        boxWave.frequencyY = 6.5f;
+        boxWave.waveSpeed = 2.4f;
+        boxWave.phaseOffset = 0.5f;
+        boxWave.topEdgeStart = 0.90f;
+        boxWave.bottomEdgeEnd = 0.10f;
+        boxWave.sideEdgeWidth = 0.04f;
 
-        // Thin Separator Line
-        var sepGo = new GameObject("Sep", typeof(RectTransform), typeof(Image));
-        sepGo.transform.SetParent(_panel, false);
-        var sepRt = sepGo.GetComponent<RectTransform>();
-        sepRt.anchorMin = new Vector2(0.03f, 0.80f);
-        sepRt.anchorMax = new Vector2(0.97f, 0.805f);
-        sepRt.offsetMin = Vector2.zero; sepRt.offsetMax = Vector2.zero;
-        var sepImg = sepGo.GetComponent<Image>();
-        sepImg.color = PixelUIKit.BorderSlate;
+        // Top-Right Status Tag inside Dialog_Box
+        _statusTag = Label("StatusTag", _panel, new Vector2(0.62f, 0.84f), new Vector2(0.955f, 0.94f), 14, TextAnchor.MiddleRight, true);
+        _statusTag.text = "// COMMS LINK [ACTIVE]";
+        _statusTag.color = ColElectricCyan;
 
-        // Speaker Portrait Frame on Left
-        var portBox = Stretch("PortraitFrame", _panel, new Vector2(0.03f, 0.45f), new Vector2(0.15f, 0.77f));
+        // Framed Speaker Portrait on Left Interior
+        var portBox = Stretch("PortraitFrame", _panel, new Vector2(0.038f, 0.12f), new Vector2(0.175f, 0.82f));
         PixelUIKit.CreateSteppedPanel(
             portBox,
             "PortraitBg",
             Vector2.zero,
             Vector2.one,
-            new Color32(16, 28, 48, 255),
-            PixelUIKit.Cyan,
-            new Color32(8, 14, 24, 255),
+            new Color32(0, 42, 58, 250),
+            ColElectricCyan,
+            new Color32(0, 14, 22, 255),
             3);
-        var portArt = Stretch("PortraitArt", portBox, new Vector2(0.08f, 0.08f), new Vector2(0.92f, 0.92f));
+        var portAccent = Stretch("PortraitBottomAccent", portBox, new Vector2(0.06f, 0.03f), new Vector2(0.94f, 0.065f)).gameObject.AddComponent<Image>();
+        portAccent.color = ColElectricCyan;
+        portAccent.raycastTarget = false;
+
+        var portArt = Stretch("PortraitArt", portBox, new Vector2(0.08f, 0.10f), new Vector2(0.92f, 0.92f));
         _portraitImg = portArt.gameObject.AddComponent<Image>();
         _portraitImg.sprite = CyberOpeningAndTutorialUI.GetOperatorPortraitSprite();
         _portraitImg.preserveAspect = true;
+        _portraitImg.raycastTarget = false;
 
-        // Dialogue Body
-        _body = Label("Body", _panel, new Vector2(0.17f, 0.46f), new Vector2(0.96f, 0.77f), bodyFontSize, TextAnchor.UpperLeft, true);
-        _body.color = PixelUIKit.TextWhite;
+        // Dialogue Body inside safe interior
+        _body = Label("Body", _panel, new Vector2(0.195f, 0.48f), new Vector2(0.955f, 0.82f), bodyFontSize, TextAnchor.UpperLeft, true);
+        _body.color = Color.white;
+        _body.lineSpacing = 1.20f;
 
-        _dismissHint = Label("DismissHint", _panel, new Vector2(0.55f, 0.08f), new Vector2(0.96f, 0.22f), 12, TextAnchor.MiddleRight, false);
+        _dismissHint = Label("DismissHint", _panel, new Vector2(0.55f, 0.07f), new Vector2(0.955f, 0.19f), 16, TextAnchor.MiddleRight, true);
         _dismissHint.text = "[SPACE / ENTER] LANJUT >>";
-        _dismissHint.color = PixelUIKit.Mint;
+        _dismissHint.color = ColNeonMint;
         _dismissHint.gameObject.SetActive(false);
 
-        // Choices Container aligned to right of Portrait Box
-        var choices = Stretch("Choices", _panel, new Vector2(0.17f, 0.06f), new Vector2(0.955f, 0.42f));
+        // Choices Container aligned right of Portrait
+        var choices = Stretch("Choices", _panel, new Vector2(0.195f, 0.08f), new Vector2(0.955f, 0.44f));
         for (int i = 0; i < maxChoices; i++)
         {
             _buttons.Add(BuildChoiceButton(i, choices));
         }
+
+        // Overlapping Jagged Speaker Nameplate Ribbon (Info_2) placed LAST so it overlaps cleanly above Dialog_Box!
+        var ribbonRt = Stretch("SpeakerRibbon_Info_2", _panel, new Vector2(0.025f, 0.890f), new Vector2(0.435f, 1.075f));
+        var ribbonImg = ribbonRt.gameObject.AddComponent<Image>();
+        ribbonImg.sprite = sprInfo2
+                           ?? PixelUIKit.GetSteppedSprite("dlg_ribbon_fb", 64, 32, Color.white, ColElectricCyan, Color.black, 3, 8);
+        ribbonImg.preserveAspect = false;
+        ribbonImg.color = Color.white;
+        ribbonImg.raycastTarget = false;
+
+        var ribWave = ribbonImg.gameObject.AddComponent<UIWaterWaveEffect>();
+        ribWave.edgeOnly = true;
+        ribWave.segmentsX = 24;
+        ribWave.segmentsY = 6;
+        ribWave.amplitudeY = 2.2f;
+        ribWave.amplitudeX = 1.4f;
+        ribWave.frequencyX = 13f;
+        ribWave.frequencyY = 6f;
+        ribWave.waveSpeed = 2.4f;
+        ribWave.phaseOffset = 1.6f;
+        ribWave.topEdgeStart = 0.78f;
+        ribWave.bottomEdgeEnd = 0.22f;
+        ribWave.sideEdgeWidth = 0.05f;
+
+        var iconImg = Stretch("SpeakerIcon", ribbonRt, new Vector2(0.100f, 0.30f), new Vector2(0.175f, 0.78f)).gameObject.AddComponent<Image>();
+        iconImg.sprite = PixelUIKit.GetIcon("terminal");
+        iconImg.color = ColInkDark;
+        iconImg.preserveAspect = true;
+        iconImg.raycastTarget = false;
+
+        _speaker = Label("Speaker", ribbonRt, new Vector2(0.195f, 0.24f), new Vector2(0.895f, 0.84f), speakerFontSize, TextAnchor.MiddleLeft, false);
+        _speaker.fontStyle = FontStyle.Bold;
+        _speaker.color = ColInkDark;
     }
 
     private Button BuildChoiceButton(int index, Transform parent)
     {
         var rt = Stretch("Choice_" + (index + 1), parent, Vector2.zero, Vector2.one);
         var image = rt.gameObject.AddComponent<Image>();
-        image.sprite = PixelUIKit.GetSteppedSprite("btn_dialog_norm", 48, 32, new Color32(14, 22, 36, 245), PixelUIKit.BorderSlate, new Color32(8, 12, 20, 255), 2);
-        image.type = Image.Type.Sliced;
+        image.sprite = _sprChoiceNormal
+                       ?? PixelUIKit.GetSteppedSprite("btn_dlg_n_fb", 48, 32, new Color32(12, 20, 32, 242), ColElectricCyan, Color.black, 2);
+        image.preserveAspect = false;
+        image.color = Color.white;
         _buttonImgs.Add(image);
 
         var button = rt.gameObject.AddComponent<Button>();
@@ -363,23 +447,14 @@ public class DialogUI : MonoBehaviour
         int captured = index;
         button.onClick.AddListener(() => Choose(captured));
 
-        var label = Label("Label", rt, new Vector2(0.03f, 0f), new Vector2(0.97f, 1f), choiceFontSize, TextAnchor.MiddleLeft, true);
-        label.color = PixelUIKit.TextWhite;
+        var label = Label("Label", rt, new Vector2(0.045f, 0.14f), new Vector2(0.955f, 0.86f), choiceFontSize, TextAnchor.MiddleLeft, true);
+        label.color = Color.white;
         _buttonLabels.Add(label);
 
-        if (Application.isPlaying)
-        {
-            var tactile = rt.gameObject.AddComponent<TactilePixelButton>();
-            tactile.hideFlags = HideFlags.DontSave;
-            tactile.bgImage = image;
-            tactile.normalSprite = image.sprite;
-            tactile.hoverSprite = PixelUIKit.GetSteppedSprite("btn_dialog_hover", 48, 32, new Color32(20, 36, 56, 250), PixelUIKit.Cyan, new Color32(10, 20, 32, 255), 2);
-            tactile.pressedSprite = PixelUIKit.GetSteppedSprite("btn_dialog_press", 48, 32, new Color32(10, 16, 26, 255), PixelUIKit.Mint, new Color32(6, 10, 16, 255), 2);
-            tactile.titleText = label;
-            tactile.normalTitleColor = PixelUIKit.TextWhite;
-            tactile.hoverTitleColor = PixelUIKit.Cyan;
-            tactile.pressedTitleColor = PixelUIKit.Mint;
-        }
+        var trigger = rt.gameObject.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ => SelectChoice(captured));
+        trigger.triggers.Add(enter);
 
         return button;
     }
@@ -404,7 +479,7 @@ public class DialogUI : MonoBehaviour
         text.horizontalOverflow = HorizontalWrapMode.Wrap;
         text.verticalOverflow = VerticalWrapMode.Truncate;
         text.resizeTextForBestFit = true;
-        text.resizeTextMinSize = Mathf.Max(9, fontSize - 5);
+        text.resizeTextMinSize = Mathf.Max(10, fontSize - 6);
         text.resizeTextMaxSize = fontSize;
         return text;
     }

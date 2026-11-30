@@ -1,18 +1,25 @@
-using System.Collections;
+using System;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Tactical Pixel Pop-up Death Screen ("Die Scene").
-/// Freezes gameplay while keeping the background location where the player died in view.
-/// Matches the FigCraft Die Scene specification 1:1 with custom pixel emblems,
-/// fallen courier viewport, diagnostic black-box log, debrief cards, and tactile buttons.
-/// Supports both Edit Mode scene preview (in GameOver.unity) and Play Mode overlay.
+/// Hand-Drawn Crimson OS Death Screen ("Die Scene") showcasing UI_UX/Death assets:
+/// - Death_Box OS window frame with FATAL_ERROR titlebar & clickable X button
+/// - UI_Death_1 hatched red header banner with SINYAL TERPUTUS glitch/wave polish
+/// - UI_Death_2 hatched red portrait & telemetry panel (animated fallen courier + run stats)
+/// - 3 Death_Button / Death_Button_Hover action buttons (RETRY, RESTART, MENU)
+/// Preserves Edit Mode preview ([ExecuteAlways]), RebuildUI(), Show(), Retry(), Restart(), ReturnToMenu(), DestroyOverlay().
 /// </summary>
 [ExecuteAlways]
 public class GameOverUI : MonoBehaviour
 {
     private static GameObject activeOverlay;
+
+    private static readonly Color ColInkDark = new Color32(18, 8, 12, 255);
+    private static readonly Color ColElectricCyan = new Color32(0, 217, 255, 255);
+    private static readonly Color ColCrimson = new Color32(255, 0, 66, 255);
+    private static readonly Color ColNeonMint = new Color32(54, 245, 155, 255);
 
     private void OnEnable()
     {
@@ -59,12 +66,12 @@ public class GameOverUI : MonoBehaviour
             if (Application.isPlaying)
             {
                 stale.name = "DeathOverlay_Destroyed";
-                Object.Destroy(stale);
+                UnityEngine.Object.Destroy(stale);
                 break;
             }
             else
             {
-                Object.DestroyImmediate(stale);
+                UnityEngine.Object.DestroyImmediate(stale);
                 stale = GameObject.Find("DeathOverlay");
             }
         }
@@ -73,6 +80,13 @@ public class GameOverUI : MonoBehaviour
         {
             AudioManager.SetMuffled(true);
         }
+
+        // Load UI_UX/Death assets
+        var sprDeathBox = Resources.Load<Sprite>("UI_UX/Death/Death_Box");
+        var sprDeathBtn = Resources.Load<Sprite>("UI_UX/Death/Death_Button");
+        var sprDeathBtnHover = Resources.Load<Sprite>("UI_UX/Death/Death_Button_Hover");
+        var sprDeath1 = Resources.Load<Sprite>("UI_UX/Death/UI_Death_1");
+        var sprDeath2 = Resources.Load<Sprite>("UI_UX/Death/UI_Death_2");
 
         activeOverlay = new GameObject("DeathOverlay");
         activeOverlay.hideFlags = HideFlags.DontSave;
@@ -93,46 +107,34 @@ public class GameOverUI : MonoBehaviour
             controller.hideFlags = HideFlags.DontSave;
         }
 
-        // 1. Semi-translucent dark crimson-tinted vignette backdrop keeping frozen gameplay visible
-        var shadeGo = CreateFlatRect(
+        // 1. Deep crimson-tinted backdrop keeping frozen gameplay visible + top/bottom hazard lines
+        var shadeImg = CreateFlatRect(
             activeOverlay.transform,
             "DeathSceneShade",
             Vector2.zero,
             Vector2.one,
-            new Color(0.02f, 0.03f, 0.07f, 0.76f)
-        );
-        shadeGo.raycastTarget = true;
+            new Color(0.05f, 0.01f, 0.02f, 0.78f));
+        shadeImg.raycastTarget = true;
+        if (controller != null) controller.shadeImg = shadeImg;
 
-        // Top Exception Strip
-        var topStrip = PixelUIKit.CreateSteppedPanel(
-            activeOverlay.transform,
-            "TopExceptionStrip",
-            new Vector2(0.04f, 0.92f),
-            new Vector2(0.96f, 0.97f),
-            new Color32(28, 10, 18, 240),
-            new Color32(122, 24, 48, 255),
-            new Color32(10, 4, 8, 255),
-            3
-        );
-        CreateSpriteBox(topStrip.transform, "StripSkull", new Vector2(0.015f, 0.20f), new Vector2(0.035f, 0.80f), PixelUIKit.GetIcon("skull"), PixelUIKit.Crimson);
-        PixelUIKit.CreatePixelLabel(topStrip.transform, "StripLeft", "SINYAL TERPUTUS", new Vector2(0.042f, 0f), new Vector2(0.55f, 1f), 15, PixelUIKit.Crimson, TextAnchor.MiddleLeft, false);
-        PixelUIKit.CreatePixelLabel(topStrip.transform, "StripRight", "Coba lagi dari checkpoint atau awal stage", new Vector2(0.55f, 0f), new Vector2(0.985f, 1f), 13, PixelUIKit.TextMuted, TextAnchor.MiddleRight, true);
+        CreateFlatRect(activeOverlay.transform, "HazardLineTop", new Vector2(0f, 0.992f), Vector2.one, ColCrimson);
+        CreateFlatRect(activeOverlay.transform, "HazardLineBot", Vector2.zero, new Vector2(1f, 0.008f), ColCrimson);
 
-        // 2. Central Animated Pop-up Card (1180x660 reference proportion)
+        // 2. Main OS Death_Box Window (1220x754 proportional frame)
         var cardGo = new GameObject("DeathCard", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
         cardGo.transform.SetParent(activeOverlay.transform, false);
         var cardRt = cardGo.GetComponent<RectTransform>();
         cardRt.anchorMin = new Vector2(0.5f, 0.5f);
         cardRt.anchorMax = new Vector2(0.5f, 0.5f);
         cardRt.pivot = new Vector2(0.5f, 0.5f);
-        cardRt.sizeDelta = new Vector2(1180f, 660f);
+        cardRt.sizeDelta = new Vector2(1220f, 754f);
 
         var cardImg = cardGo.GetComponent<Image>();
-        var cardSprite = Resources.Load<Sprite>("GeneratedArt/death_card_bg")
-                         ?? PixelUIKit.GetSteppedSprite("death_card_fallback", 64, 64, new Color32(14, 10, 20, 248), new Color32(255, 42, 85, 255), new Color32(6, 4, 10, 255), 4, 12);
-        cardImg.sprite = cardSprite;
-        cardImg.type = Image.Type.Sliced;
+        cardImg.sprite = sprDeathBox
+                         ?? PixelUIKit.GetSteppedSprite("death_box_fb", 64, 64, new Color32(14, 10, 18, 250), ColCrimson, Color.black, 4, 12);
+        cardImg.preserveAspect = false;
         cardImg.color = Color.white;
+        AttachEdgeWave(cardGo, ampY: 2.0f, ampX: 1.3f, topStart: 0.92f, botEnd: 0.05f, sideW: 0.03f, phase: 0.3f);
 
         if (controller != null)
         {
@@ -140,67 +142,81 @@ public class GameOverUI : MonoBehaviour
             controller.canvasGroup = cardGo.GetComponent<CanvasGroup>();
         }
 
-        // Header Banner inside DeathCard
-        var headerBanner = PixelUIKit.CreateSteppedPanel(
+        // Top Crimson Titlebar text (cleanly clear of - [] X buttons at 0.846..0.982)
+        PixelUIKit.CreatePixelLabel(
             cardGo.transform,
-            "HeaderBanner",
-            new Vector2(0.03f, 0.77f),
-            new Vector2(0.97f, 0.95f),
-            new Color32(28, 10, 18, 245),
-            new Color32(92, 20, 42, 255),
-            new Color32(10, 4, 8, 255),
-            3
-        );
+            "OSTitleBarLabel",
+            "FATAL_ERROR // PACKET_COURIER_OS  [SIGNAL_TERMINATED]",
+            new Vector2(0.030f, 0.910f),
+            new Vector2(0.820f, 0.988f),
+            16,
+            Color.white,
+            TextAnchor.MiddleLeft,
+            true);
 
-        // Multi-color Corrupted Skull Emblem
-        var skullSprite = PixelUIKit.GetCorruptLogo();
-        CreateSpriteBox(
+        // Transparent clickable hitbox over top-right 'X' window icon
+        var closeGo = new GameObject("WindowCloseHotspot", typeof(RectTransform), typeof(Image), typeof(Button));
+        closeGo.transform.SetParent(cardGo.transform, false);
+        var closeRt = closeGo.GetComponent<RectTransform>();
+        closeRt.anchorMin = new Vector2(0.935f, 0.910f);
+        closeRt.anchorMax = new Vector2(0.985f, 0.988f);
+        closeRt.offsetMin = Vector2.zero;
+        closeRt.offsetMax = Vector2.zero;
+        var closeImg = closeGo.GetComponent<Image>();
+        closeImg.color = new Color(0f, 0f, 0f, 0f);
+        closeImg.raycastTarget = true;
+        var closeBtn = closeGo.GetComponent<Button>();
+        closeBtn.transition = Selectable.Transition.None;
+        closeBtn.onClick.AddListener(ReturnToMenu);
+
+        // 3. Header Ribbon (UI_Death_1 hatched banner with white jagged edge)
+        var headerBanner = CreateSpriteBox(
+            cardGo.transform,
+            "HeaderBanner_UI_Death_1",
+            new Vector2(0.035f, 0.710f),
+            new Vector2(0.965f, 0.892f),
+            sprDeath1 ?? PixelUIKit.GetSteppedSprite("d1_fb", 64, 32, new Color32(180, 14, 42, 245), Color.white, Color.black, 3, 8),
+            Color.white);
+        headerBanner.preserveAspect = false;
+        AttachEdgeWave(headerBanner.gameObject, ampY: 2.6f, ampX: 1.6f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 1.2f);
+        var hdrGlitch = headerBanner.gameObject.AddComponent<UIGlitchSliceEffect>();
+        hdrGlitch.continuousShimmer = true;
+        hdrGlitch.sliceCount = 10;
+        hdrGlitch.maxHorizontalTear = 16f;
+        if (Application.isPlaying) hdrGlitch.TriggerBurst(0.28f, 1.35f);
+
+        PixelUIKit.CreatePixelLabel(
             headerBanner.transform,
-            "CorruptIcon",
-            new Vector2(0.02f, 0.12f),
-            new Vector2(0.11f, 0.88f),
-            skullSprite,
-            Color.white
-        );
+            "TitleShadow",
+            "SINYAL TERPUTUS",
+            new Vector2(0.098f, 0.36f),
+            new Vector2(0.918f, 0.86f),
+            42,
+            new Color(0f, 0f, 0f, 0.55f),
+            TextAnchor.MiddleCenter,
+            false);
 
         PixelUIKit.CreatePixelLabel(
             headerBanner.transform,
             "SignalTerminated",
             "SINYAL TERPUTUS",
-            new Vector2(0.125f, 0.44f),
-            new Vector2(0.74f, 0.90f),
-            34,
-            PixelUIKit.Crimson,
-            TextAnchor.MiddleLeft,
-            false
-        );
+            new Vector2(0.095f, 0.39f),
+            new Vector2(0.915f, 0.89f),
+            42,
+            Color.white,
+            TextAnchor.MiddleCenter,
+            false);
 
         PixelUIKit.CreatePixelLabel(
             headerBanner.transform,
             "SubHeader",
-            "Paket gagal terkirim • Kurir K-01 jatuh",
-            new Vector2(0.125f, 0.12f),
-            new Vector2(0.74f, 0.44f),
-            15,
-            PixelUIKit.Cyan,
-            TextAnchor.MiddleLeft,
-            false
-        );
-
-        var errBadge = PixelUIKit.CreateSteppedPanel(
-            headerBanner.transform,
-            "ErrBadge",
-            new Vector2(0.75f, 0.26f),
-            new Vector2(0.975f, 0.74f),
-            new Color32(42, 12, 24, 255),
-            new Color32(255, 42, 85, 255),
-            new Color32(0, 0, 0, 0),
-            2
-        );
-        PixelUIKit.CreatePixelLabel(errBadge.transform, "ErrCode", "TTL HABIS", Vector2.zero, Vector2.one, 12, PixelUIKit.CrimsonSoft, TextAnchor.MiddleCenter, false);
-
-        // Divider Line
-        CreateFlatRect(cardGo.transform, "Divider", new Vector2(0.03f, 0.745f), new Vector2(0.97f, 0.750f), new Color(1f, 0.23f, 0.36f, 0.45f));
+            "Paket gagal terkirim  •  Kurir K-01 offline",
+            new Vector2(0.10f, 0.12f),
+            new Vector2(0.90f, 0.39f),
+            16,
+            new Color(1f, 0.96f, 0.86f, 1f),
+            TextAnchor.MiddleCenter,
+            true);
 
         // Gather live telemetry from GameManager
         var gm = GameManager.Instance;
@@ -210,29 +226,39 @@ public class GameOverUI : MonoBehaviour
         bool hasCp = gm != null && gm.hasCheckpoint;
         string worldName = WorldRules.Title(world - 1).ToUpperInvariant();
 
-        // LEFT COLUMN: Fallen Courier Showcase + Diagnostic Black-Box Log
-        var showcaseBox = PixelUIKit.CreateSteppedPanel(
+        // 4. Left Portrait & Debrief Card (UI_Death_2 red hatched panel)
+        var leftCard = CreateSpriteBox(
             cardGo.transform,
-            "FallenCourierBox",
-            new Vector2(0.03f, 0.31f),
-            new Vector2(0.39f, 0.72f),
-            new Color32(10, 7, 15, 250),
-            new Color32(74, 21, 37, 255),
-            new Color32(4, 2, 6, 255),
-            3
-        );
-        CreateFlatRect(showcaseBox.transform, "FloorLine", new Vector2(0.06f, 0.22f), new Vector2(0.94f, 0.24f), PixelUIKit.Crimson);
+            "PortraitCard_UI_Death_2",
+            new Vector2(0.045f, 0.075f),
+            new Vector2(0.380f, 0.690f),
+            sprDeath2 ?? PixelUIKit.GetSteppedSprite("d2_fb", 48, 64, new Color32(180, 14, 42, 245), Color.white, Color.black, 3, 8),
+            Color.white);
+        leftCard.preserveAspect = false;
+        AttachEdgeWave(leftCard.gameObject, ampY: 2.4f, ampX: 1.5f, topStart: 0.82f, botEnd: 0.18f, sideW: 0.06f, phase: 2.1f);
+
+        // Dark inner viewport inside UI_Death_2 for the animated fallen courier
+        var viewportBox = CreateFlatRect(
+            leftCard.transform,
+            "FallenCourierInset",
+            new Vector2(0.13f, 0.36f),
+            new Vector2(0.87f, 0.87f),
+            new Color32(12, 8, 14, 225));
+        CreateFlatRect(viewportBox.transform, "TopBorder", new Vector2(0f, 0.96f), Vector2.one, ColCrimson);
+        CreateFlatRect(viewportBox.transform, "FloorLine", new Vector2(0.06f, 0.16f), new Vector2(0.94f, 0.20f), ColCrimson);
 
         var dead1 = Resources.Load<Sprite>("PlayerSprites/death1");
         var dead2 = Resources.Load<Sprite>("PlayerSprites/death2");
+        var fallbackChibi = Resources.Load<Sprite>("UI_UX/Loading/Chibi_Loading_1");
+        var skullSprite = PixelUIKit.GetCorruptLogo();
+
         var deadImg = CreateSpriteBox(
-            showcaseBox.transform,
+            viewportBox.transform,
             "DeadCourierSprite",
-            new Vector2(0.14f, 0.28f),
-            new Vector2(0.52f, 0.88f),
-            dead2 != null ? dead2 : (dead1 ?? skullSprite),
-            Color.white
-        );
+            new Vector2(0.12f, 0.24f),
+            new Vector2(0.58f, 0.88f),
+            dead2 != null ? dead2 : (dead1 ?? fallbackChibi ?? skullSprite),
+            Color.white);
         if (dead1 != null && dead2 != null && Application.isPlaying)
         {
             var anim = deadImg.gameObject.AddComponent<PixelSpriteAnimator>();
@@ -243,110 +269,129 @@ public class GameOverUI : MonoBehaviour
         }
 
         CreateSpriteBox(
-            showcaseBox.transform,
-            "SmallCorruptBadge",
-            new Vector2(0.58f, 0.36f),
-            new Vector2(0.86f, 0.78f),
+            viewportBox.transform,
+            "CorruptSkullBadge",
+            new Vector2(0.60f, 0.36f),
+            new Vector2(0.88f, 0.78f),
             skullSprite,
-            Color.white
-        );
-        PixelUIKit.CreatePixelLabel(showcaseBox.transform, "Cap", "KURIR K-01 • OFFLINE", new Vector2(0.06f, 0.04f), new Vector2(0.94f, 0.20f), 13, PixelUIKit.CrimsonSoft, TextAnchor.MiddleCenter, false);
+            Color.white);
 
-        var logBox = PixelUIKit.CreateSteppedPanel(
-            cardGo.transform,
-            "DiagnosticLogBox",
-            new Vector2(0.03f, 0.05f),
-            new Vector2(0.39f, 0.28f),
-            new Color32(10, 8, 16, 248),
-            new Color32(58, 21, 36, 255),
-            new Color32(0, 0, 0, 0),
-            3
-        );
-        PixelUIKit.CreatePixelLabel(logBox.transform, "LogTitle", "CATATAN PERJALANAN", new Vector2(0.05f, 0.70f), new Vector2(0.95f, 0.94f), 12, PixelUIKit.TextMuted, TextAnchor.MiddleLeft, false);
-        PixelUIKit.CreatePixelLabel(logBox.transform, "Log1", $"> Lokasi: World {world} Stage {segment} ({worldName})", new Vector2(0.05f, 0.46f), new Vector2(0.95f, 0.68f), 12, PixelUIKit.CrimsonSoft, TextAnchor.MiddleLeft, true);
-        PixelUIKit.CreatePixelLabel(logBox.transform, "Log2", "> Data Bits & upgrade tetap tersimpan", new Vector2(0.05f, 0.25f), new Vector2(0.95f, 0.46f), 12, PixelUIKit.OrangeLight, TextAnchor.MiddleLeft, true);
-        PixelUIKit.CreatePixelLabel(logBox.transform, "Log3", $"> Checkpoint: {(hasCp ? "Siap ulang di checkpoint" : "Mulai dari awal stage")}", new Vector2(0.05f, 0.04f), new Vector2(0.95f, 0.25f), 12, PixelUIKit.Cyan, TextAnchor.MiddleLeft, true);
-
-        // RIGHT COLUMN: Structured Debrief Rows + Tactile Recovery Actions
-        PixelUIKit.CreatePixelLabel(cardGo.transform, "DebriefHdr", "RINCIAN MISI", new Vector2(0.42f, 0.675f), new Vector2(0.97f, 0.725f), 14, PixelUIKit.TextMuted, TextAnchor.MiddleLeft, false);
-
-        CreateDebriefRow(
-            cardGo.transform,
-            "RowLocation",
-            new Vector2(0.42f, 0.585f),
-            new Vector2(0.97f, 0.665f),
-            PixelUIKit.GetIcon("route"),
-            PixelUIKit.Crimson,
-            "LOCATION",
-            $"WORLD {world} ({worldName}) - SEGMENT {segment}",
-            PixelUIKit.TextWhite
-        );
-
-        var dbSprite = Resources.Load<Sprite>("GeneratedArt/databit") ?? PixelUIKit.GetIcon("terminal");
-        CreateDebriefRow(
-            cardGo.transform,
-            "RowDataBits",
-            new Vector2(0.42f, 0.495f),
-            new Vector2(0.97f, 0.575f),
-            dbSprite,
+        PixelUIKit.CreatePixelLabel(
+            viewportBox.transform,
+            "CourierOfflineCap",
+            "K-01 // OFFLINE",
+            new Vector2(0.06f, 0.02f),
+            new Vector2(0.94f, 0.15f),
+            13,
             Color.white,
-            "RECOVERABLE DATA BITS",
-            $"{bits} DB BUFFERED",
-            PixelUIKit.Cyan
-        );
+            TextAnchor.MiddleCenter,
+            true);
 
-        CreateDebriefRow(
-            cardGo.transform,
+        // Dark translucent telemetry block at bottom of UI_Death_2 (high contrast over red hatching)
+        var statPlate = CreateFlatRect(
+            leftCard.transform,
+            "TelemetryPlate",
+            new Vector2(0.11f, 0.09f),
+            new Vector2(0.89f, 0.34f),
+            new Color32(10, 6, 12, 215));
+        CreateFlatRect(statPlate.transform, "TopAccent", new Vector2(0f, 0.94f), Vector2.one, ColElectricCyan);
+
+        PixelUIKit.CreatePixelLabel(
+            statPlate.transform,
+            "RowWorld",
+            $"WORLD 0{world} // {worldName} S{segment}",
+            new Vector2(0.06f, 0.62f),
+            new Vector2(0.94f, 0.92f),
+            13,
+            Color.white,
+            TextAnchor.MiddleLeft,
+            true);
+        PixelUIKit.CreatePixelLabel(
+            statPlate.transform,
+            "RowBits",
+            $"DATA BITS: {bits:N0} DB (AMAN)",
+            new Vector2(0.06f, 0.32f),
+            new Vector2(0.94f, 0.62f),
+            13,
+            ColElectricCyan,
+            TextAnchor.MiddleLeft,
+            true);
+        PixelUIKit.CreatePixelLabel(
+            statPlate.transform,
             "RowCheckpoint",
-            new Vector2(0.42f, 0.405f),
-            new Vector2(0.97f, 0.485f),
-            PixelUIKit.GetIcon("check"),
-            hasCp ? PixelUIKit.Mint : PixelUIKit.OrangeLight,
-            "CHECKPOINT STATUS",
-            hasCp ? "TCP NODE LINKED" : "INITIAL SPAWN",
-            hasCp ? PixelUIKit.Mint : PixelUIKit.OrangeLight
-        );
+            $"CHECKPOINT: {(hasCp ? "TERHUBUNG" : "AWAL STAGE")}",
+            new Vector2(0.06f, 0.04f),
+            new Vector2(0.94f, 0.32f),
+            13,
+            hasCp ? ColNeonMint : new Color32(255, 196, 84, 255),
+            TextAnchor.MiddleLeft,
+            true);
 
-        PixelUIKit.CreatePixelLabel(cardGo.transform, "RecoveryHdr", "SELECT RECOVERY PROTOCOL", new Vector2(0.42f, 0.345f), new Vector2(0.97f, 0.390f), 14, PixelUIKit.TextMuted, TextAnchor.MiddleLeft, false);
-
-        // 3 Tactile Recovery Buttons with hover/press states and custom pixel icons
-        PixelUIKit.CreateTactileButton(
+        // 5. Right Action Stack (3 Hand-Drawn Death_Button / Death_Button_Hover Buttons)
+        PixelUIKit.CreatePixelLabel(
             cardGo.transform,
-            "retry",
-            "RETRY CHECKPOINT",
-            "RESPAWN AT LAST VERIFIED TCP RELAY NODE",
-            "R / SPACE",
-            new Vector2(0.42f, 0.245f),
-            new Vector2(0.97f, 0.335f),
-            PixelUIKit.ButtonTheme.PrimaryCyan,
-            Retry
-        );
+            "RecoveryHeader",
+            "PILIH PROTOKOL PEMULIHAN",
+            new Vector2(0.415f, 0.648f),
+            new Vector2(0.945f, 0.695f),
+            15,
+            ColElectricCyan,
+            TextAnchor.MiddleLeft,
+            true);
 
-        PixelUIKit.CreateTactileButton(
+        Sprite fbNorm = PixelUIKit.GetSteppedSprite("dbtn_fb", 64, 32, Color.white, ColCrimson, ColCrimson, 3, 8);
+        Sprite fbHover = PixelUIKit.GetSteppedSprite("dbtn_h_fb", 64, 32, ColCrimson, ColElectricCyan, ColElectricCyan, 3, 8);
+
+        AddDeathActionButton(
             cardGo.transform,
-            "restart",
-            "RESTART SEGMENT",
-            "CLEAR CHECKPOINT & REBOOT SEGMENT FROM START",
-            "KEY T",
-            new Vector2(0.42f, 0.145f),
-            new Vector2(0.97f, 0.235f),
-            PixelUIKit.ButtonTheme.SecondarySlate,
-            Restart
-        );
+            controller,
+            index: 0,
+            name: "DeathBtn_Retry",
+            normalSpr: sprDeathBtn ?? fbNorm,
+            hoverSpr: sprDeathBtnHover ?? fbHover,
+            iconName: "retry",
+            title: "RETRY CHECKPOINT",
+            subtitle: "Lanjut dari checkpoint terakhir",
+            keyHint: "[R / ENTER]",
+            aMin: new Vector2(0.408f, 0.475f),
+            aMax: new Vector2(0.952f, 0.635f),
+            onActivate: Retry);
 
-        PixelUIKit.CreateTactileButton(
+        AddDeathActionButton(
             cardGo.transform,
-            "home",
-            "RETURN TO MENU",
-            "ABORT ACTIVE RUN & DISCONNECT TO RELAY HUB",
-            "ESC",
-            new Vector2(0.42f, 0.045f),
-            new Vector2(0.97f, 0.135f),
-            PixelUIKit.ButtonTheme.DangerCrimson,
-            ReturnToMenu
-        );
+            controller,
+            index: 1,
+            name: "DeathBtn_Restart",
+            normalSpr: sprDeathBtn ?? fbNorm,
+            hoverSpr: sprDeathBtnHover ?? fbHover,
+            iconName: "restart",
+            title: "RESTART SEGMENT",
+            subtitle: "Ulang stage dari titik awal",
+            keyHint: "[T]",
+            aMin: new Vector2(0.408f, 0.285f),
+            aMax: new Vector2(0.952f, 0.445f),
+            onActivate: Restart);
 
-        // Play SFX in Play Mode
+        AddDeathActionButton(
+            cardGo.transform,
+            controller,
+            index: 2,
+            name: "DeathBtn_Menu",
+            normalSpr: sprDeathBtn ?? fbNorm,
+            hoverSpr: sprDeathBtnHover ?? fbHover,
+            iconName: "home",
+            title: "RETURN TO MENU",
+            subtitle: "Kembali ke layar utama",
+            keyHint: "[ESC]",
+            aMin: new Vector2(0.408f, 0.095f),
+            aMax: new Vector2(0.952f, 0.255f),
+            onActivate: ReturnToMenu);
+
+        if (controller != null)
+        {
+            controller.SelectIndex(0, playSound: false);
+        }
+
         if (Application.isPlaying)
         {
             AudioManager.PlayDeath();
@@ -354,6 +399,125 @@ public class GameOverUI : MonoBehaviour
         }
 
         MenuUI.MarkDontSaveRecursively(activeOverlay);
+    }
+
+    private static void AddDeathActionButton(
+        Transform parent,
+        DeathOverlayController controller,
+        int index,
+        string name,
+        Sprite normalSpr,
+        Sprite hoverSpr,
+        string iconName,
+        string title,
+        string subtitle,
+        string keyHint,
+        Vector2 aMin,
+        Vector2 aMax,
+        Action onActivate)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+        go.transform.SetParent(parent, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = aMin;
+        rt.anchorMax = aMax;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+
+        var bgImg = go.GetComponent<Image>();
+        bgImg.sprite = index == 0 ? (hoverSpr ?? normalSpr) : normalSpr;
+        bgImg.preserveAspect = false;
+        bgImg.color = Color.white;
+        bgImg.raycastTarget = true;
+
+        // Safe white interior bounds inside Death_Button (x: 0.065..0.945, y: 0.165..0.775)
+        var iconImg = CreateSpriteBox(
+            go.transform,
+            "Icon",
+            new Vector2(0.072f, 0.24f),
+            new Vector2(0.155f, 0.72f),
+            PixelUIKit.GetIcon(iconName),
+            index == 0 ? Color.white : ColCrimson);
+
+        var titleTxt = PixelUIKit.CreatePixelLabel(
+            go.transform,
+            "Title",
+            title,
+            new Vector2(0.175f, 0.42f),
+            new Vector2(0.735f, 0.78f),
+            24,
+            index == 0 ? Color.white : ColInkDark,
+            TextAnchor.MiddleLeft,
+            false);
+
+        var subTxt = PixelUIKit.CreatePixelLabel(
+            go.transform,
+            "Subtitle",
+            subtitle,
+            new Vector2(0.175f, 0.17f),
+            new Vector2(0.735f, 0.43f),
+            13,
+            index == 0 ? new Color(1f, 0.92f, 0.94f, 0.95f) : new Color32(70, 22, 34, 235),
+            TextAnchor.MiddleLeft,
+            true);
+
+        var keyTxt = PixelUIKit.CreatePixelLabel(
+            go.transform,
+            "KeyHint",
+            keyHint,
+            new Vector2(0.740f, 0.19f),
+            new Vector2(0.940f, 0.76f),
+            15,
+            index == 0 ? ColElectricCyan : new Color32(185, 0, 48, 255),
+            TextAnchor.MiddleRight,
+            true);
+
+        var btn = go.GetComponent<Button>();
+        btn.transition = Selectable.Transition.None;
+        btn.targetGraphic = bgImg;
+        btn.onClick.AddListener(() => onActivate?.Invoke());
+
+        if (controller != null)
+        {
+            controller.RegisterButton(new DeathOverlayController.DeathButtonEntry
+            {
+                Index = index,
+                Rt = rt,
+                BgImg = bgImg,
+                IconImg = iconImg,
+                TitleTxt = titleTxt,
+                SubtitleTxt = subTxt,
+                KeyTxt = keyTxt,
+                NormalSpr = normalSpr,
+                HoverSpr = hoverSpr,
+                BaseAnchorMin = aMin,
+                BaseAnchorMax = aMax,
+                OnActivate = onActivate
+            });
+
+            var trigger = go.AddComponent<EventTrigger>();
+            var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            int captured = index;
+            enter.callback.AddListener(_ => controller.SelectIndex(captured, playSound: true));
+            trigger.triggers.Add(enter);
+        }
+    }
+
+    private static void AttachEdgeWave(GameObject go, float ampY, float ampX, float topStart, float botEnd, float sideW, float phase)
+    {
+        var wave = go.AddComponent<UIWaterWaveEffect>();
+        wave.edgeOnly = true;
+        wave.segmentsX = 28;
+        wave.segmentsY = 8;
+        wave.amplitudeY = ampY;
+        wave.amplitudeX = ampX;
+        wave.frequencyX = 14f;
+        wave.frequencyY = 6.5f;
+        wave.waveSpeed = 2.4f;
+        wave.phaseOffset = phase;
+        wave.topEdgeStart = topStart;
+        wave.bottomEdgeEnd = botEnd;
+        wave.sideEdgeWidth = sideW;
     }
 
     private static Image CreateFlatRect(Transform parent, string name, Vector2 aMin, Vector2 aMax, Color color)
@@ -377,32 +541,6 @@ public class GameOverUI : MonoBehaviour
         img.sprite = sprite;
         img.preserveAspect = true;
         return img;
-    }
-
-    private static void CreateDebriefRow(
-        Transform parent,
-        string name,
-        Vector2 anchorMin,
-        Vector2 anchorMax,
-        Sprite iconSprite,
-        Color iconTint,
-        string keyText,
-        string valText,
-        Color valColor)
-    {
-        var row = PixelUIKit.CreateSteppedPanel(
-            parent,
-            name,
-            anchorMin,
-            anchorMax,
-            new Color32(15, 20, 34, 245),
-            new Color32(36, 54, 88, 255),
-            new Color32(0, 0, 0, 0),
-            3
-        );
-        CreateSpriteBox(row.transform, "Icon", new Vector2(0.025f, 0.20f), new Vector2(0.075f, 0.80f), iconSprite, iconTint);
-        PixelUIKit.CreatePixelLabel(row.transform, "Key", keyText, new Vector2(0.095f, 0f), new Vector2(0.48f, 1f), 14, PixelUIKit.TextMuted, TextAnchor.MiddleLeft, true);
-        PixelUIKit.CreatePixelLabel(row.transform, "Val", valText, new Vector2(0.48f, 0f), new Vector2(0.97f, 1f), 16, valColor, TextAnchor.MiddleRight, false);
     }
 
     public static void Retry()
@@ -438,8 +576,8 @@ public class GameOverUI : MonoBehaviour
     {
         if (activeOverlay != null)
         {
-            if (Application.isPlaying) Object.Destroy(activeOverlay);
-            else Object.DestroyImmediate(activeOverlay);
+            if (Application.isPlaying) UnityEngine.Object.Destroy(activeOverlay);
+            else UnityEngine.Object.DestroyImmediate(activeOverlay);
         }
         activeOverlay = null;
         if (Application.isPlaying)

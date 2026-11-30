@@ -98,8 +98,8 @@ public class PackageQuestArrowGuide : MonoBehaviour
         _orbitLabelTransform = lblGo.transform;
         _orbitLabelText = lblGo.GetComponent<TextMesh>();
         _orbitLabelText.font = PixelUIKit.GetDisplayFont();
-        _orbitLabelText.fontSize = 32;
-        _orbitLabelText.characterSize = 0.036f;
+        _orbitLabelText.fontSize = 42;
+        _orbitLabelText.characterSize = 0.048f;
         _orbitLabelText.anchor = TextAnchor.MiddleCenter;
         _orbitLabelText.alignment = TextAlignment.Center;
         _orbitLabelMr = lblGo.GetComponent<MeshRenderer>();
@@ -127,8 +127,8 @@ public class PackageQuestArrowGuide : MonoBehaviour
         bTextGo.transform.localPosition = new Vector3(0f, 0.58f, 0f);
         _npcBeaconText = bTextGo.GetComponent<TextMesh>();
         _npcBeaconText.font = PixelUIKit.GetDisplayFont();
-        _npcBeaconText.fontSize = 36;
-        _npcBeaconText.characterSize = 0.042f;
+        _npcBeaconText.fontSize = 48;
+        _npcBeaconText.characterSize = 0.054f;
         _npcBeaconText.anchor = TextAnchor.MiddleCenter;
         _npcBeaconText.alignment = TextAlignment.Center;
         _npcBeaconMr = bTextGo.GetComponent<MeshRenderer>();
@@ -218,15 +218,15 @@ public class PackageQuestArrowGuide : MonoBehaviour
             _orbitLabelTransform.gameObject.SetActive(showOrbit);
             if (showOrbit)
             {
-                float radius = 1.48f + 0.10f * Mathf.Sin(t * 8f);
+                float radius = 1.55f + 0.12f * Mathf.Sin(t * 8f);
                 Vector3 arrowPos = playerPos + (Vector3)(dir * radius);
                 _orbitPivot.position = arrowPos;
                 float angleDeg = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
                 _orbitPivot.rotation = Quaternion.Euler(0f, 0f, angleDeg);
-                _orbitPivot.localScale = Vector3.one * 0.95f;
+                _orbitPivot.localScale = Vector3.one * 1.35f;
 
                 _arrowHeadRenderer.color = cyanPulse;
-                _orbitLabelTransform.position = arrowPos + new Vector3(0f, 0.42f, 0f);
+                _orbitLabelTransform.position = arrowPos + new Vector3(0f, 0.52f, 0f);
                 _orbitLabelText.text = $"AMBIL PAKET [E] ({Mathf.RoundToInt(dist)}m)";
                 _orbitLabelText.color = cyanPulse;
             }
@@ -234,8 +234,8 @@ public class PackageQuestArrowGuide : MonoBehaviour
             // 1B. Floating World Beacon right above PackageGiverNPC
             _npcBeaconRoot.gameObject.SetActive(!DialogUI.IsOpen);
             float bob = Mathf.Sin(t * 7.5f) * 0.18f;
-            _npcBeaconRoot.position = _giverNpc.transform.position + new Vector3(0f, 2.35f + bob, 0f);
-            _npcBeaconArrowSr.transform.localScale = Vector3.one * (1.15f + 0.12f * Mathf.Sin(t * 9f));
+            _npcBeaconRoot.position = _giverNpc.transform.position + new Vector3(0f, 2.55f + bob, 0f);
+            _npcBeaconArrowSr.transform.localScale = Vector3.one * (1.55f + 0.15f * Mathf.Sin(t * 9f));
             _npcBeaconArrowSr.color = cyanPulse;
             _npcBeaconPlateSr.color = new Color(0.03f, 0.09f, 0.18f, 0.94f);
             _npcBeaconText.text = "AMBIL PAKET [E]";
@@ -266,21 +266,21 @@ public class PackageQuestArrowGuide : MonoBehaviour
 
             Color mintColor = new Color(0.22f, 0.98f, 0.65f, 0.95f);
 
-            // 2A. Small Tactical Pointer Arrow orbiting Player (scale 0.62x, radius 1.25m)
+            // 2A. Tactical Pointer Arrow orbiting Player (larger & clearer!)
             bool showSmallArrow = dist > 1.8f;
             _orbitPivot.gameObject.SetActive(showSmallArrow);
             _orbitLabelTransform.gameObject.SetActive(showSmallArrow);
             if (showSmallArrow)
             {
-                float radius = 1.22f + 0.06f * Mathf.Sin(t * 6f);
+                float radius = 1.35f + 0.08f * Mathf.Sin(t * 6f);
                 Vector3 arrowPos = playerPos + (Vector3)(dir * radius);
                 _orbitPivot.position = arrowPos;
                 float angleDeg = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
                 _orbitPivot.rotation = Quaternion.Euler(0f, 0f, angleDeg);
-                _orbitPivot.localScale = Vector3.one * 0.64f; // Smaller arrow as requested!
+                _orbitPivot.localScale = Vector3.one * 1.05f;
 
                 _arrowHeadRenderer.color = mintColor;
-                _orbitLabelTransform.position = arrowPos + new Vector3(0f, 0.34f, 0f);
+                _orbitLabelTransform.position = arrowPos + new Vector3(0f, 0.44f, 0f);
                 string targetLabel = _receiverNpc != null ? "PENERIMA" : "SERVER B";
                 _orbitLabelText.text = $"{targetLabel} ({Mathf.RoundToInt(dist)}m)";
                 _orbitLabelText.color = mintColor;
@@ -292,7 +292,8 @@ public class PackageQuestArrowGuide : MonoBehaviour
             if (showReceiverBeacon)
             {
                 float bob = Mathf.Sin(t * 7f) * 0.16f;
-                _npcBeaconRoot.position = destTr.position + new Vector3(0f, 2.55f + bob, 0f);
+                _npcBeaconRoot.position = destTr.position + new Vector3(0f, 2.75f + bob, 0f);
+                _npcBeaconArrowSr.transform.localScale = Vector3.one * (1.45f + 0.12f * Mathf.Sin(t * 8f));
                 _npcBeaconArrowSr.transform.localScale = Vector3.one * 1.0f;
                 _npcBeaconArrowSr.color = mintColor;
                 _npcBeaconPlateSr.color = new Color(0.03f, 0.14f, 0.10f, 0.94f);

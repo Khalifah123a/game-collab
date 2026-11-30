@@ -10,7 +10,8 @@ $tests = @(
     "tests/GameplayRules/Run-GimmickIntegrityChecks.ps1",
     "tests/GameplayRules/Run-PauseRadarChecks.ps1",
     "tests/GameplayRules/Run-ParallaxVisualChecks.ps1",
-    "tests/GameplayRules/Run-FullExpansionChecks.ps1"
+    "tests/GameplayRules/Run-FullExpansionChecks.ps1",
+    "tests/GameplayRules/Run-ModularAnimationChecks.ps1"
 )
 
 $total = 0

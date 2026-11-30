@@ -51,9 +51,10 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
         if (_rb == null)
         {
             _rb = gameObject.AddComponent<Rigidbody2D>();
-            _rb.gravityScale = 0f;
-            _rb.interpolation = RigidbodyInterpolation2D.Interpolate;
         }
+        _rb.bodyType = RigidbodyType2D.Kinematic;
+        _rb.gravityScale = 0f;
+        _rb.interpolation = RigidbodyInterpolation2D.Interpolate;
 
         _sprite = GetComponentInChildren<SpriteRenderer>();
         if (_sprite == null)
@@ -61,8 +62,11 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
             var go = new GameObject("PhantomSprite");
             go.transform.SetParent(transform, false);
             _sprite = go.AddComponent<SpriteRenderer>();
-            _sprite.sprite = Resources.Load<Sprite>("GeneratedArt/portal_ring");
-            _sprite.color = new Color(0.6f, 0.2f, 1f, 1f); // Neon purple glitch
+            var airSprites = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
+            _sprite.sprite = (airSprites != null && airSprites.Length > 0)
+                ? airSprites[0]
+                : Resources.Load<Sprite>("GeneratedArt/portal_ring");
+            _sprite.color = new Color(0.82f, 0.52f, 1f, 1f); // Glitch phantom spectral tint
             _sprite.sortingOrder = 45;
         }
 
@@ -97,6 +101,26 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
             if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
             customSpriteAnimator.targetRenderer = _sprite;
             customSpriteAnimator.ApplyProfile(resolved, overwriteExisting: !inlineHasArt);
+        }
+
+        if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
+        if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
+        {
+            var idleFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
+            var chaseFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Chase");
+            var attackFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Attack");
+            if (idleFrames != null && idleFrames.Length > 0)
+            {
+                customSpriteAnimator.defaultSprite = idleFrames[0];
+                customSpriteAnimator.invertFacing = true;
+                customSpriteAnimator.AddState("Idle", idleFrames, 7f, true);
+                customSpriteAnimator.AddState("Walk", (chaseFrames != null && chaseFrames.Length > 0) ? chaseFrames : idleFrames, 9f, true);
+                if (chaseFrames != null && chaseFrames.Length > 0)
+                    customSpriteAnimator.AddState("Chase", chaseFrames, 13f, true);
+                if (attackFrames != null && attackFrames.Length > 0)
+                    customSpriteAnimator.AddState("Attack", attackFrames, 14f, false);
+                customSpriteAnimator.visualScaleMultiplier = 1.35f;
+            }
         }
 
         if (customSpriteAnimator != null && _sprite != null)

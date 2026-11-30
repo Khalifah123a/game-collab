@@ -40,6 +40,17 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
     private bool damagedThisDive;
     private Color baseColor;
     private float _flashTimer;
+    private float _contactDamageTimer;
+
+    private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
+    {
+        if (source == null || source.Length == 0 || count <= 0) return new Sprite[0];
+        int s = Mathf.Clamp(start, 0, source.Length - 1);
+        int len = Mathf.Min(count, source.Length - s);
+        var arr = new Sprite[len];
+        for (int i = 0; i < len; i++) arr[i] = source[s + i];
+        return arr;
+    }
 
     private void Awake()
     {
@@ -48,13 +59,19 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         body.bodyType = RigidbodyType2D.Kinematic;
         body.gravityScale = 0;
         body.interpolation = RigidbodyInterpolation2D.Interpolate;
-        foreach (var collider in GetComponents<Collider2D>()) collider.isTrigger = true;
+        foreach (var collider in GetComponentsInChildren<Collider2D>()) collider.isTrigger = true;
         sprite = GetComponent<SpriteRenderer>();
         if (sprite == null) sprite = gameObject.AddComponent<SpriteRenderer>();
         if (sprite != null)
         {
-            if (sprite.sprite == null || sprite.sprite.name.Contains("Box"))
-                sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy_flying");
+            if (sprite.sprite == null || sprite.sprite.name.Contains("Box") || sprite.sprite.name.Contains("enemy_flying"))
+            {
+                var airSprites = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
+                if (airSprites != null && airSprites.Length > 0)
+                    sprite.sprite = airSprites[0];
+                else
+                    sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy_flying");
+            }
             if (sprite.sortingOrder < 8) sprite.sortingOrder = 10;
             baseColor = sprite.color.a < 0.2f ? Color.white : sprite.color;
             sprite.color = baseColor;
@@ -86,13 +103,24 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         {
             SetHome(transform.position);
         }
-        foreach (var c in GetComponents<Collider2D>()) c.isTrigger = true;
+        if (body != null)
+        {
+            body.bodyType = RigidbodyType2D.Kinematic;
+            body.gravityScale = 0f;
+        }
+        foreach (var c in GetComponentsInChildren<Collider2D>()) c.isTrigger = true;
         if (sprite == null) sprite = GetComponent<SpriteRenderer>();
         if (sprite == null) sprite = gameObject.AddComponent<SpriteRenderer>();
         if (sprite != null)
         {
-            if (sprite.sprite == null || sprite.sprite.name.Contains("Box"))
-                sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy_flying");
+            if (sprite.sprite == null || sprite.sprite.name.Contains("Box") || sprite.sprite.name.Contains("enemy_flying"))
+            {
+                var airSprites = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
+                if (airSprites != null && airSprites.Length > 0)
+                    sprite.sprite = airSprites[0];
+                else
+                    sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy_flying");
+            }
             if (sprite.sortingOrder < 8) sprite.sortingOrder = 10;
             if (baseColor.a < 0.2f) baseColor = Color.white;
             sprite.color = baseColor;
@@ -116,6 +144,33 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
             if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
             customSpriteAnimator.targetRenderer = sprite;
             customSpriteAnimator.ApplyProfile(resolved, overwriteExisting: !inlineHasArt);
+        }
+
+        if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
+        if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
+        {
+            var idleFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
+            var chaseFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Chase");
+            var attackFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Attack");
+
+            if (idleFrames != null && idleFrames.Length > 0)
+            {
+                customSpriteAnimator.defaultSprite = idleFrames[0];
+                customSpriteAnimator.invertFacing = true; // AirEnemy pixel-art dive faces LEFT by default
+                customSpriteAnimator.AddState("Idle", idleFrames, 6f, true);
+                customSpriteAnimator.AddState("Fly", (chaseFrames != null && chaseFrames.Length > 0) ? chaseFrames : idleFrames, 8f, true);
+                customSpriteAnimator.AddState("Walk", idleFrames, 6f, true);
+                if (chaseFrames != null && chaseFrames.Length > 0)
+                    customSpriteAnimator.AddState("Chase", chaseFrames, 12f, true);
+                if (attackFrames != null && attackFrames.Length > 0)
+                {
+                    customSpriteAnimator.AddState("Windup", SliceFrames(attackFrames, 0, 2), 8f, false);
+                    customSpriteAnimator.AddState("Attack", attackFrames, 12f, false);
+                }
+                customSpriteAnimator.AddState("Hurt", idleFrames, 12f, false);
+                customSpriteAnimator.AddState("Death", idleFrames, 8f, false);
+                customSpriteAnimator.visualScaleMultiplier = 1.35f;
+            }
         }
 
         if (customSpriteAnimator != null && sprite != null)
@@ -145,10 +200,17 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
     private void FixedUpdate()
     {
         if (IsDead || Time.timeScale == 0) return;
+        if (body != null && body.bodyType != RigidbodyType2D.Kinematic)
+        {
+            body.bodyType = RigidbodyType2D.Kinematic;
+            body.gravityScale = 0f;
+        }
         if (!player) player = PlayerHealth.Instance;
+        if (!player) player = FindAnyObjectByType<PlayerHealth>();
         if (!player || player.isDead) { body.linearVelocity = Vector2.zero; return; }
 
         float step = Time.fixedDeltaTime;
+        _contactDamageTimer -= step;
         Vector2 playerPosition = player.transform.position;
         Vector2 delta = playerPosition - body.position;
         bool safe = SafeZone.IsPlayerSafe;
@@ -367,10 +429,51 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
 
     private void OnTriggerEnter2D(Collider2D other)
     {
+        HandlePlayerContact(other);
         if (other.GetComponent<SafeZone>() != null || other.GetComponent<WorldDoor>() != null)
         {
             currentState = State.Return;
             body.linearVelocity = -body.linearVelocity;
+        }
+    }
+
+    private void OnTriggerStay2D(Collider2D other)
+    {
+        HandlePlayerContact(other);
+    }
+
+    private void HandlePlayerContact(Collider2D other)
+    {
+        if (IsDead || SafeZone.IsPlayerSafe || _contactDamageTimer > 0f
+            || currentState == State.Stunned || currentState == State.Recovery || currentState == State.Attack)
+            return;
+        var p = other.GetComponentInParent<PlayerHealth>();
+        if (p != null && !p.isDead)
+        {
+            var combat = p.GetComponent<PlayerCombat>();
+            if (combat != null && combat.IsParrying)
+            {
+                combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                currentState = State.Stunned;
+                timer = 0.6f;
+                _contactDamageTimer = 0.7f;
+                float parryDir = Mathf.Sign(transform.position.x - p.transform.position.x);
+                if (parryDir == 0f) parryDir = 1f;
+                body.linearVelocity = new Vector2(parryDir * 3.5f, 1.5f);
+                return;
+            }
+            if (!p.IsInvulnerable)
+            {
+                _contactDamageTimer = 0.75f;
+                p.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                var pc = p.GetComponent<PlayerController>();
+                if (pc != null)
+                {
+                    float pushDir = Mathf.Sign(p.transform.position.x - transform.position.x);
+                    if (pushDir == 0f) pushDir = 1f;
+                    pc.Knockback(new Vector2(pushDir, 0));
+                }
+            }
         }
     }
 }

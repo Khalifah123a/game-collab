@@ -1508,9 +1508,23 @@ public class LevelManager : MonoBehaviour
 
         var onewayPlatSpr = Resources.Load<Sprite>("GeneratedArt/platform_oneway");
 
-        var enemySpr = Resources.Load<Sprite>("GeneratedArt/enemy");
+        var groundIdleSprites = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Idle");
 
-        var droneSpr = Resources.Load<Sprite>("GeneratedArt/enemy_flying");
+        var airIdleSprites = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
+
+        var wormIdleSprites = Resources.LoadAll<Sprite>("EnemySprites/Worm.Enemy/WormEnemy_Idle");
+
+        var enemySpr = (groundIdleSprites != null && groundIdleSprites.Length > 0)
+            ? groundIdleSprites[0]
+            : Resources.Load<Sprite>("GeneratedArt/enemy");
+
+        var droneSpr = (airIdleSprites != null && airIdleSprites.Length > 0)
+            ? airIdleSprites[0]
+            : Resources.Load<Sprite>("GeneratedArt/enemy_flying");
+
+        var wormSpr = (wormIdleSprites != null && wormIdleSprites.Length > 0)
+            ? wormIdleSprites[0]
+            : enemySpr;
 
         // 1. Collect all solid ground colliders sorted by X
 
@@ -1720,7 +1734,9 @@ public class LevelManager : MonoBehaviour
 
             {
 
-                var patrolGo = new GameObject($"Enemy_Patrol_Ground_{i}");
+                bool spawnWorm = (i % 2 == 1);
+
+                var patrolGo = new GameObject(spawnWorm ? $"Enemy_Worm_Ground_{i}" : $"Enemy_Patrol_Ground_{i}");
 
                 patrolGo.transform.SetParent(hazardsRoot.transform, false);
 
@@ -1728,11 +1744,13 @@ public class LevelManager : MonoBehaviour
 
                 var pSr = patrolGo.AddComponent<SpriteRenderer>();
 
-                pSr.sprite = enemySpr != null ? enemySpr : NPC_Base.BoxSprite();
+                pSr.sprite = spawnWorm
+                    ? (wormSpr != null ? wormSpr : NPC_Base.BoxSprite())
+                    : (enemySpr != null ? enemySpr : NPC_Base.BoxSprite());
 
                 pSr.color = Color.white;
 
-                pSr.sortingOrder = 4;
+                pSr.sortingOrder = 10;
 
                 var pCol = patrolGo.AddComponent<BoxCollider2D>();
 
@@ -1744,19 +1762,26 @@ public class LevelManager : MonoBehaviour
 
                 pRb.bodyType = RigidbodyType2D.Kinematic;
 
-                var patrol = patrolGo.AddComponent<Enemy_Patrol>();
-
-                patrol.SetHome(patrolGo.transform.position);
-
                 float patrolSpan = Mathf.Clamp(width * 0.35f, 1.5f, 5.0f);
 
-                patrol.pointA = new Vector2(-patrolSpan, 0f);
-
-                patrol.pointB = new Vector2(patrolSpan, 0f);
-
-                patrol.patrolSpeed = 2.4f;
-
-                patrol.damageAmount = 15f;
+                if (spawnWorm)
+                {
+                    var worm = patrolGo.AddComponent<Enemy_Worm>();
+                    worm.SetHome(patrolGo.transform.position);
+                    worm.pointA = new Vector2(-patrolSpan, 0f);
+                    worm.pointB = new Vector2(patrolSpan, 0f);
+                    worm.patrolSpeed = 2.0f;
+                    worm.damageAmount = 18f;
+                }
+                else
+                {
+                    var patrol = patrolGo.AddComponent<Enemy_Patrol>();
+                    patrol.SetHome(patrolGo.transform.position);
+                    patrol.pointA = new Vector2(-patrolSpan, 0f);
+                    patrol.pointB = new Vector2(patrolSpan, 0f);
+                    patrol.patrolSpeed = 2.4f;
+                    patrol.damageAmount = 15f;
+                }
 
             }
 

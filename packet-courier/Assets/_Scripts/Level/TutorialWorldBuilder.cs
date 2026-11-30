@@ -296,7 +296,10 @@ public static class TutorialWorldBuilder
         go.transform.position = pos;
 
         var sr = go.AddComponent<SpriteRenderer>();
-        sr.sprite = Resources.Load<Sprite>("GeneratedArt/enemy");
+        var groundSprites = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Idle");
+        sr.sprite = (groundSprites != null && groundSprites.Length > 0)
+            ? groundSprites[0]
+            : Resources.Load<Sprite>("GeneratedArt/enemy");
         sr.color = Color.white;
         sr.sortingOrder = 10;
 

@@ -129,6 +129,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private static Sprite _cachedSentinelSprite;
     private static Sprite _cachedSlashArcSprite;
     private static Sprite _cachedRingSprite;
+    private static Sprite[] _cachedMyDoomPillarFrames;
+    private static Sprite _cachedMyDoomOrbSprite;
+    private bool _usingMyDoomSprites;
 
     private void Awake()
     {
@@ -217,6 +220,16 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             customSpriteAnimator.ApplyProfile(resolvedProfile, overwriteExisting: !inlineAnimatorHasArt);
         }
 
+        // Auto-load Timothy's hand-crafted 3-Phase MyDoom Boss sprite sheets from Resources/EnemySprites/Boss.Enemy/
+        if (customSpriteAnimator == null)
+        {
+            customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
+        }
+        if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt() && customIdleSprite == null)
+        {
+            LoadBuiltInMyDoomSprites(customSpriteAnimator);
+        }
+
         if (customSpriteAnimator != null && bodyRenderer != null)
         {
             customSpriteAnimator.targetRenderer = bodyRenderer;
@@ -239,6 +252,101 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         {
             bodyRenderer.sprite = customIdleSprite;
         }
+    }
+
+    private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
+    {
+        if (source == null || source.Length == 0 || count <= 0) return new Sprite[0];
+        int s = Mathf.Clamp(start, 0, source.Length - 1);
+        int len = Mathf.Min(count, source.Length - s);
+        var arr = new Sprite[len];
+        for (int i = 0; i < len; i++) arr[i] = source[s + i];
+        return arr;
+    }
+
+    private void LoadBuiltInMyDoomSprites(ModularSpriteAnimator anim)
+    {
+        var p1Idle = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1Idle");
+        var p1Walk = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Walk");
+        var p1Atk1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack1");
+        var p1Atk2 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack2");
+        var p1Atk3 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack3");
+        var pTrans = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/PhaseTransition");
+        var p2Atk4 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP2_Attack4");
+        var fpAnim1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomFP_Anim1");
+        var fpAnim2 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomFP_Anim2");
+
+        if (p1Idle == null || p1Idle.Length == 0) return;
+
+        _usingMyDoomSprites = true;
+        anim.defaultSprite = p1Idle[0];
+        anim.visualScaleMultiplier = 1.35f;
+        anim.useExternalFacing = true;
+        anim.applyStateTint = false;
+
+        // Phase 1: Armored MyDoom Knight
+        anim.AddState("Idle", p1Idle, 7f, true);
+        anim.AddState("Walk", (p1Walk != null && p1Walk.Length > 0) ? p1Walk : p1Idle, 9f, true);
+        if (p1Atk1 != null && p1Atk1.Length > 0)
+        {
+            anim.AddState("Windup", SliceFrames(p1Atk1, 0, 2), 8f, false);
+            anim.AddState("Slash", p1Atk1, 13f, false);
+            anim.AddState("Attack", p1Atk1, 13f, false);
+        }
+        if (p1Atk2 != null && p1Atk2.Length > 0)
+        {
+            anim.AddState("Dash", p1Atk2, 15f, false);
+        }
+        if (p1Atk3 != null && p1Atk3.Length > 0)
+        {
+            anim.AddState("Jump", p1Atk3, 8f, false);
+            anim.AddState("Slam", p1Atk3, 9f, false);
+            anim.AddState("JumpSlam", p1Atk3, 9f, false);
+        }
+
+        // Phase Shift (1->2 & 2->3): Crimson Eye Metamorphosis
+        if (pTrans != null && pTrans.Length > 0)
+        {
+            anim.AddState("PhaseShift", pTrans, 8f, false);
+            anim.AddState("Death", pTrans, 7f, false);
+        }
+        else
+        {
+            anim.AddState("Death", p1Idle, 7f, false);
+        }
+
+        // Phase 2 (_P2): Winged Crimson Berserk Form
+        if (p2Atk4 != null && p2Atk4.Length > 0)
+        {
+            anim.AddState("Idle_P2", SliceFrames(p2Atk4, 0, 3), 8f, true);
+            anim.AddState("Walk_P2", (p1Walk != null && p1Walk.Length > 0) ? p1Walk : p2Atk4, 11f, true);
+            anim.AddState("Windup_P2", SliceFrames(p2Atk4, 0, 2), 9f, false);
+            anim.AddState("Slash_P2", p2Atk4, 14f, false);
+            anim.AddState("Attack_P2", p2Atk4, 14f, false);
+            anim.AddState("Dash_P2", p2Atk4, 15f, false);
+            anim.AddState("Slam_P2", p2Atk4, 13f, false);
+            anim.AddState("Jump_P2", SliceFrames(p2Atk4, 2, 2), 9f, false);
+        }
+
+        // Phase 3 (_P3): Final Eldritch Crimson Maw Form
+        if (fpAnim1 != null && fpAnim1.Length > 0)
+        {
+            anim.AddState("Idle_P3", fpAnim1, 9f, true);
+            anim.AddState("Walk_P3", fpAnim1, 11f, true);
+            anim.AddState("Dash_P3", fpAnim1, 14f, true);
+            anim.AddState("Hurt_P3", SliceFrames(fpAnim1, 0, 1), 10f, false);
+        }
+        if (fpAnim2 != null && fpAnim2.Length > 0)
+        {
+            anim.AddState("Windup_P3", SliceFrames(fpAnim2, 0, 1), 8f, false);
+            anim.AddState("Slash_P3", fpAnim2, 10f, false);
+            anim.AddState("Attack_P3", fpAnim2, 10f, false);
+            anim.AddState("Jump_P3", fpAnim2, 9f, false);
+            anim.AddState("Slam_P3", fpAnim2, 10f, false);
+        }
+
+        anim.AddState("Hurt", SliceFrames(p1Idle, 0, 1), 10f, false);
+        anim.AddState("Exhausted", SliceFrames(p1Idle, 0, 2), 5f, true);
     }
 
     public void EngageArena(float arenaMinX, float arenaMaxX, float floorY, Action onDefeated = null)
@@ -971,38 +1079,50 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
     private void SpawnGroundShockwave(float dir, float speed, float minX, float maxX)
     {
+        if (_cachedMyDoomPillarFrames == null)
+            _cachedMyDoomPillarFrames = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles1");
+
+        bool hasPillarArt = _cachedMyDoomPillarFrames != null && _cachedMyDoomPillarFrames.Length > 0;
         var go = new GameObject($"BossShockwave_{(dir < 0 ? "L" : "R")}");
-        go.transform.position = new Vector3(transform.position.x + dir * 0.9f, transform.position.y + 0.42f, 0f);
+        go.transform.position = new Vector3(transform.position.x + dir * 0.9f, transform.position.y + (hasPillarArt ? 0.65f : 0.42f), 0f);
         var sr = go.AddComponent<SpriteRenderer>();
-        sr.sprite = GetPixelSprite();
+        sr.sprite = hasPillarArt ? _cachedMyDoomPillarFrames[0] : GetPixelSprite();
         sr.sortingOrder = 14;
-        sr.color = _phase >= 3 ? new Color(1f, 0.2f, 0.5f, 0.95f) : new Color(1f, 0.65f, 0.1f, 0.95f);
-        go.transform.localScale = new Vector3(0.85f, 0.85f, 1f);
+        Color waveTint = hasPillarArt ? Color.white : (_phase >= 3 ? new Color(1f, 0.2f, 0.5f, 0.95f) : new Color(1f, 0.65f, 0.1f, 0.95f));
+        sr.color = waveTint;
+        go.transform.localScale = hasPillarArt ? new Vector3(1.55f, 1.55f, 1f) : new Vector3(0.85f, 0.85f, 1f);
 
         var col = go.AddComponent<BoxCollider2D>();
         col.isTrigger = true;
-        col.size = new Vector2(1f, 1f);
+        col.size = hasPillarArt ? new Vector2(0.75f, 1.0f) : new Vector2(1f, 1f);
 
         var wave = go.AddComponent<BossGroundShockwave>();
-        wave.Initialize(dir, speed, 18f, minX, maxX, sr.color);
+        wave.Initialize(dir, speed, 18f, minX, maxX, waveTint, hasPillarArt ? _cachedMyDoomPillarFrames : null);
     }
 
     private void SpawnPhaseBolt(Vector2 velocity)
     {
+        if (_cachedMyDoomOrbSprite == null)
+        {
+            var orbFrames = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles2");
+            if (orbFrames != null && orbFrames.Length > 0) _cachedMyDoomOrbSprite = orbFrames[0];
+        }
+
+        bool hasOrbArt = _cachedMyDoomOrbSprite != null;
         var go = new GameObject("BossPhaseBolt");
         go.transform.position = (Vector2)transform.position + new Vector2(0f, 1.3f);
         var sr = go.AddComponent<SpriteRenderer>();
-        sr.sprite = GetRingSprite();
+        sr.sprite = hasOrbArt ? _cachedMyDoomOrbSprite : GetRingSprite();
         sr.sortingOrder = 14;
-        sr.color = new Color(1f, 0.25f, 0.6f, 0.95f);
-        go.transform.localScale = new Vector3(0.55f, 0.55f, 1f);
+        sr.color = hasOrbArt ? Color.white : new Color(1f, 0.25f, 0.6f, 0.95f);
+        go.transform.localScale = hasOrbArt ? new Vector3(1.35f, 1.35f, 1f) : new Vector3(0.55f, 0.55f, 1f);
 
         var col = go.AddComponent<CircleCollider2D>();
         col.isTrigger = true;
         col.radius = 0.42f;
 
         var bolt = go.AddComponent<BossPhaseBolt>();
-        bolt.Initialize(velocity, 16f);
+        bolt.Initialize(velocity, 16f, alignToVelocity: hasOrbArt);
     }
 
     private void EnterExhausted(float duration)
@@ -1320,19 +1440,29 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 ? 1f + 0.03f * Mathf.Sin(Time.time * 4f)
                 : 1f;
             visualRoot.localScale = new Vector3(_facing * _squashScale.x * baseScale, _squashScale.y * breathe * baseScale, 1f);
+
+            // Auto-align bottom of Center-pivoted custom sprites (e.g. MyDoom Boss frames) flush with arena floor!
+            if (hasCustomArt && bodyRenderer != null && bodyRenderer.sprite != null)
+            {
+                float bottomLocalY = -bodyRenderer.sprite.bounds.min.y * baseScale * _squashScale.y;
+                float extraY = customSpriteAnimator != null ? customSpriteAnimator.visualOffset.y : 0f;
+                visualRoot.localPosition = new Vector3(0f, Mathf.Max(0f, bottomLocalY) + extraY, 0f);
+            }
         }
 
         if (bodyRenderer != null)
         {
             if (_flashTimer > 0f) bodyRenderer.color = Color.white;
-            else if (_state == BossState.PhaseShift) bodyRenderer.color = _phaseTint;
-            else if (_state == BossState.Exhausted) bodyRenderer.color = new Color(0.55f, 0.72f, 0.9f, 1f);
-            else bodyRenderer.color = hasCustomArt ? Color.Lerp(Color.white, _baseArmorTint, 0.35f) : _baseArmorTint;
+            else if (_state == BossState.PhaseShift) bodyRenderer.color = hasCustomArt ? Color.white : _phaseTint;
+            else if (_state == BossState.Exhausted) bodyRenderer.color = new Color(0.65f, 0.78f, 0.95f, 1f);
+            else bodyRenderer.color = hasCustomArt ? Color.white : _baseArmorTint;
 
-            // VisualRoot.localScale.x already flips facing, so flipX only applies invertFacing (ZERO double-flip!)
+            // VisualRoot.localScale.x already flips facing; MyDoom Phase 3 eldritch sprites face LEFT so invert on Phase 3
             if (hasCustomArt)
             {
-                bodyRenderer.flipX = customSpriteAnimator.invertFacing;
+                bool flip = customSpriteAnimator.invertFacing;
+                if (_usingMyDoomSprites && _phase >= 3) flip = !flip;
+                bodyRenderer.flipX = flip;
             }
         }
 
@@ -1361,9 +1491,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                     customSpriteAnimator.PlaySmart(preferred, _phase, "Idle", "Walk");
                 }
             }
-            else if (_state == BossState.SlamFall && !customSpriteAnimator.IsPlayingState("Slam"))
+            else if (_state == BossState.SlamFall)
             {
-                customSpriteAnimator.PlaySmart("Slam", _phase, "JumpSlam", "Attack");
+                string expectedSlam = (_phase > 1 && customSpriteAnimator.HasValidState($"Slam_P{_phase}"))
+                    ? $"Slam_P{_phase}"
+                    : "Slam";
+                if (!customSpriteAnimator.IsPlayingState(expectedSlam))
+                {
+                    customSpriteAnimator.PlaySmart("Slam", _phase, "JumpSlam", "Attack");
+                }
             }
         }
     }
@@ -1528,27 +1664,46 @@ public class BossGroundShockwave : MonoBehaviour
     private float _maxX;
     private float _lifetime = 2.2f;
     private bool _hitPlayer;
+    private Sprite[] _animFrames;
+    private SpriteRenderer _sr;
+    private float _animTimer;
 
-    public void Initialize(float dir, float speed, float damage, float minX, float maxX, Color tint)
+    public void Initialize(float dir, float speed, float damage, float minX, float maxX, Color tint, Sprite[] animFrames = null)
     {
         _dir = Mathf.Sign(dir);
         _speed = speed;
         _damage = damage;
         _minX = minX;
         _maxX = maxX;
-        var sr = GetComponent<SpriteRenderer>();
-        if (sr != null) sr.color = tint;
+        _animFrames = animFrames;
+        _sr = GetComponent<SpriteRenderer>();
+        if (_sr != null)
+        {
+            _sr.color = tint;
+            if (_animFrames != null && _animFrames.Length > 0) _sr.sprite = _animFrames[0];
+        }
     }
 
     private void Update()
     {
         _lifetime -= Time.deltaTime;
         transform.position += new Vector3(_dir * _speed * Time.deltaTime, 0f, 0f);
-        transform.localScale = new Vector3(0.85f, 0.72f + 0.18f * Mathf.Sin(Time.time * 28f), 1f);
+
+        if (_animFrames != null && _animFrames.Length > 0 && _sr != null)
+        {
+            _animTimer += Time.deltaTime * 12f;
+            int idx = Mathf.FloorToInt(_animTimer) % _animFrames.Length;
+            if (_animFrames[idx] != null) _sr.sprite = _animFrames[idx];
+            _sr.flipX = _dir < 0f;
+        }
+        else
+        {
+            transform.localScale = new Vector3(0.85f, 0.72f + 0.18f * Mathf.Sin(Time.time * 28f), 1f);
+        }
 
         if (_lifetime <= 0f || transform.position.x <= _minX || transform.position.x >= _maxX)
         {
-            JuiceManager.SpawnImpactSparks(transform.position, Color.yellow, -_dir);
+            JuiceManager.SpawnImpactSparks(transform.position, new Color(1f, 0.25f, 0.35f, 1f), -_dir);
             Destroy(gameObject);
         }
     }
@@ -1587,18 +1742,28 @@ public class BossPhaseBolt : MonoBehaviour
     private Vector2 _velocity;
     private float _damage;
     private float _lifetime = 2.5f;
+    private bool _alignToVelocity;
 
-    public void Initialize(Vector2 velocity, float damage)
+    public void Initialize(Vector2 velocity, float damage, bool alignToVelocity = false)
     {
         _velocity = velocity;
         _damage = damage;
+        _alignToVelocity = alignToVelocity;
+        if (_alignToVelocity && _velocity.sqrMagnitude > 0.01f)
+        {
+            float angle = Mathf.Atan2(_velocity.y, _velocity.x) * Mathf.Rad2Deg;
+            transform.rotation = Quaternion.Euler(0f, 0f, angle);
+        }
     }
 
     private void Update()
     {
         _lifetime -= Time.deltaTime;
         transform.position += (Vector3)(_velocity * Time.deltaTime);
-        transform.Rotate(0f, 0f, 360f * Time.deltaTime);
+        if (!_alignToVelocity)
+        {
+            transform.Rotate(0f, 0f, 360f * Time.deltaTime);
+        }
         if (_lifetime <= 0f) Destroy(gameObject);
     }
 

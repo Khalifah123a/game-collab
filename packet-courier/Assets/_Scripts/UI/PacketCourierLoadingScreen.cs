@@ -5,31 +5,57 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// Cinematic Cyberpunk Loading Screen: "Tukang paket mengirim server ke server lain".
-/// Shows the animated courier running along a data cable between two server racks,
-/// carrying a glowing data packet payload, with live TCP protocol handshake logs,
-/// bandwidth progress, and smooth asynchronous scene loading.
+/// Handcrafted Cyberpunk Loading Screen showcasing UI_UX/Loading sprites:
+/// animated Chibi Courier gliding across an energized 3-frame pixel data cable
+/// between two Server racks, framed by Info_2 top banner, Info_1 TCP log console,
+/// Footer bar, dimmed LevelSelect key art, and a rotating Spinning_Disc reticle.
 /// </summary>
 public class PacketCourierLoadingScreen : MonoBehaviour
 {
     private static PacketCourierLoadingScreen _instance;
 
+    private static readonly Color ColInkDark = new Color32(0, 22, 34, 255);
+    private static readonly Color ColElectricCyan = new Color32(0, 217, 255, 255);
+    private static readonly Color ColNeonMint = new Color32(54, 245, 155, 255);
+
+    private static readonly string[] LoadingTips =
+    {
+        "TIP // Tekan [Left Shift] di udara untuk Dash menembus rintangan laser.",
+        "TIP // [Q] atau [Klik Kanan] melakukan Parry pada proyektil musuh.",
+        "TIP // Kumpulkan DataBits di stage untuk upgrade Overclock di Hub.",
+        "TIP // Tahan arah ke dinding saat di udara untuk Wall Cling otomatis."
+    };
+
     private Canvas _canvas;
     private CanvasGroup _canvasGroup;
-    private RectTransform _cableRt;
+    private RectTransform _discRt;
     private RectTransform _courierRt;
     private Image _courierImage;
+    private Image _cableBgImage;
+    private Image _cableFillImage;
     private Text _headerText;
+    private Text _subHeaderText;
     private Text _serverOriginText;
     private Text _serverDestText;
     private Text _logConsole;
     private Text _progressPercentText;
+    private Text _footerTipText;
     private Image _progressBarFill;
-    private Image _packetGlowImage;
 
-    private Sprite[] _courierFrames;
-    private int _currentFrame;
-    private float _frameTimer;
+    private Sprite[] _chibiFrames;
+    private Sprite[] _cableFrames;
+    private Sprite _serverSprite;
+    private Sprite _bgArtSprite;
+    private Sprite _info1Sprite;
+    private Sprite _info2Sprite;
+    private Sprite _footerSprite;
+    private Sprite _discSprite;
+
+    private int _chibiFrameIdx;
+    private float _chibiTimer;
+    private int _cableFrameIdx;
+    private float _cableTimer;
+    private int _tipIndex;
 
     private readonly List<string> _consoleLines = new List<string>();
 
@@ -81,15 +107,38 @@ public class PacketCourierLoadingScreen : MonoBehaviour
 
     private void LoadAssets()
     {
-        _courierFrames = new Sprite[4];
-        for (int i = 0; i < 4; i++)
+        var c1 = Resources.Load<Sprite>("UI_UX/Loading/Chibi_Loading_1");
+        var c2 = Resources.Load<Sprite>("UI_UX/Loading/Chibi_Loading_2");
+        if (c1 != null && c2 != null)
         {
-            _courierFrames[i] = Resources.Load<Sprite>("GeneratedArt/courier_run_" + i);
-            if (_courierFrames[i] == null)
+            _chibiFrames = new[] { c1, c2 };
+        }
+        else
+        {
+            _chibiFrames = new Sprite[4];
+            for (int i = 0; i < 4; i++)
             {
-                _courierFrames[i] = Resources.Load<Sprite>("PlayerSprites/run" + (i + 1));
+                _chibiFrames[i] = Resources.Load<Sprite>("PlayerSprites/run" + (i + 1))
+                                  ?? Resources.Load<Sprite>("GeneratedArt/courier_run_" + i);
             }
         }
+
+        _cableFrames = new Sprite[3];
+        for (int i = 0; i < 3; i++)
+        {
+            _cableFrames[i] = Resources.Load<Sprite>($"UI_UX/Loading/Loading_Bar_{i + 1}");
+        }
+
+        _serverSprite = Resources.Load<Sprite>("UI_UX/Loading/Server")
+                        ?? Resources.Load<Sprite>("GeneratedArt/server_rack")
+                        ?? CreateServerRackFallback();
+
+        _bgArtSprite = Resources.Load<Sprite>("UI_UX/MainMenu/CyberBG_LevelSelectArt")
+                       ?? Resources.Load<Sprite>("UI_UX/MainMenu/CyberBG_NetworkSpace");
+        _info1Sprite = Resources.Load<Sprite>("UI_UX/MainMenu/Info_1");
+        _info2Sprite = Resources.Load<Sprite>("UI_UX/MainMenu/Info_2");
+        _footerSprite = Resources.Load<Sprite>("UI_UX/MainMenu/Footer");
+        _discSprite = Resources.Load<Sprite>("UI_UX/MainMenu/Spinning_Disc");
     }
 
     private void BuildUI()
@@ -106,75 +155,150 @@ public class PacketCourierLoadingScreen : MonoBehaviour
         gameObject.AddComponent<GraphicRaycaster>();
         _canvasGroup = gameObject.AddComponent<CanvasGroup>();
 
-        // 1. Dark Cyberspace Backdrop
-        var bg = CreatePanel(transform, "Background", Vector2.zero, Vector2.one, new Color(0.03f, 0.05f, 0.09f, 0.98f));
+        // 1. Deep Cyberspace Backdrop + Dimmed Key Art + Subtle Dark Wash
+        var bg = CreatePanel(transform, "Background", Vector2.zero, Vector2.one, new Color32(6, 13, 26, 255));
         bg.raycastTarget = true;
 
-        // 2. Top Header & Title
-        _headerText = CreateText(transform, "Header", new Vector2(0.1f, 0.88f), new Vector2(0.9f, 0.96f), 26, new Color(0.2f, 0.95f, 1f, 1f));
+        if (_bgArtSprite != null)
+        {
+            var artImg = CreateSprite(transform, "BackdropArt", _bgArtSprite, Vector2.zero, Vector2.one, new Color(0.28f, 0.36f, 0.48f, 1f), false);
+            artImg.raycastTarget = false;
+            var wash = CreatePanel(transform, "BackdropWash", Vector2.zero, Vector2.one, new Color32(6, 13, 26, 130));
+            wash.raycastTarget = false;
+        }
+
+        // Giant slowly rotating translucent Spinning_Disc reticle behind the transfer bridge
+        if (_discSprite != null)
+        {
+            var discImg = CreateSprite(transform, "BackdropDisc", _discSprite, new Vector2(0.28f, 0.24f), new Vector2(0.72f, 0.88f), new Color(0.45f, 0.88f, 1f, 0.16f), true);
+            _discRt = discImg.rectTransform;
+        }
+
+        // 2. Top Jagged Banner (Info_2) + Subheader
+        var bannerImg = CreateSprite(
+            transform,
+            "HeaderBanner",
+            _info2Sprite,
+            new Vector2(0.22f, 0.835f),
+            new Vector2(0.78f, 0.935f),
+            Color.white,
+            false);
+        if (_info2Sprite == null) bannerImg.color = Color.white;
+        AttachEdgeWave(bannerImg.gameObject, ampY: 2.8f, ampX: 1.5f, phase: 0.4f);
+
+        _headerText = CreateText(bannerImg.transform, "Header", new Vector2(0.10f, 0.22f), new Vector2(0.90f, 0.84f), 28, ColInkDark, mono: false);
         _headerText.fontStyle = FontStyle.Bold;
-        _headerText.text = "MEMUAT STAGE...\nMengirim paket ke server tujuan";
+        _headerText.text = "MEMUAT STAGE...";
 
-        // 3. Server Racks (Origin & Destination)
-        var serverSprite = Resources.Load<Sprite>("GeneratedArt/server_rack");
-        if (serverSprite == null) serverSprite = CreateServerRackFallback();
+        _subHeaderText = CreateText(transform, "SubHeader", new Vector2(0.15f, 0.775f), new Vector2(0.85f, 0.830f), 18, ColElectricCyan, mono: true);
+        _subHeaderText.fontStyle = FontStyle.Bold;
+        _subHeaderText.text = "MENGIRIM PAKET DATA KE SERVER TUJUAN";
 
-        // Server A (Origin - Left)
-        var serverA = CreatePanel(transform, "Server_Origin", new Vector2(0.12f, 0.38f), new Vector2(0.24f, 0.72f), Color.white);
-        serverA.sprite = serverSprite;
-        serverA.type = Image.Type.Simple;
+        // 3. Origin & Target Server Racks (Pixel Art UI_UX/Loading/Server)
+        var serverA = CreateSprite(transform, "Server_Origin", _serverSprite, new Vector2(0.08f, 0.43f), new Vector2(0.23f, 0.71f), Color.white, true);
+        _serverOriginText = CreateText(transform, "Label_ServerOrigin", new Vector2(0.05f, 0.32f), new Vector2(0.26f, 0.425f), 17, new Color(0.45f, 0.92f, 1f, 0.95f), mono: true);
+        _serverOriginText.text = "[ORIGIN SERVER : ALPHA]\n192.168.1.1\nPORT 8080 [TX]";
 
-        _serverOriginText = CreateText(transform, "Label_ServerOrigin", new Vector2(0.08f, 0.28f), new Vector2(0.28f, 0.38f), 17, new Color(0.4f, 0.9f, 1f, 0.95f));
-        _serverOriginText.text = "[ORIGIN SERVER : ALPHA]\nHOST: 192.168.1.1\nPORT: 8080 [TRANSMITTING]";
+        var serverB = CreateSprite(transform, "Server_Dest", _serverSprite, new Vector2(0.77f, 0.43f), new Vector2(0.92f, 0.71f), Color.white, true);
+        _serverDestText = CreateText(transform, "Label_ServerDest", new Vector2(0.74f, 0.32f), new Vector2(0.95f, 0.425f), 17, ColNeonMint, mono: true);
+        _serverDestText.text = "[TARGET SERVER : BETA]\n10.0.4.2\nPORT 8080 [RX]";
 
-        // Server B (Destination - Right)
-        var serverB = CreatePanel(transform, "Server_Dest", new Vector2(0.76f, 0.38f), new Vector2(0.88f, 0.72f), Color.white);
-        serverB.sprite = serverSprite;
-        serverB.type = Image.Type.Simple;
+        // 4. Animated 3-Frame Pixel Data Cable Bridge
+        Sprite baseCable = (_cableFrames != null && _cableFrames.Length > 0) ? _cableFrames[0] : null;
+        _cableBgImage = CreateSprite(transform, "DataCable_BG", baseCable, new Vector2(0.215f, 0.542f), new Vector2(0.785f, 0.580f), new Color(0.35f, 0.75f, 0.95f, 0.32f), false);
+        if (baseCable == null) _cableBgImage.color = new Color(0f, 0.45f, 0.65f, 0.4f);
 
-        _serverDestText = CreateText(transform, "Label_ServerDest", new Vector2(0.72f, 0.28f), new Vector2(0.92f, 0.38f), 17, new Color(0f, 1f, 0.75f, 0.95f));
-        _serverDestText.text = "[TARGET SERVER : BETA]\nHOST: 10.0.4.2\nPORT: 8080 [RECEIVING]";
+        _cableFillImage = CreateSprite(transform, "DataCable_Fill", baseCable, new Vector2(0.215f, 0.542f), new Vector2(0.785f, 0.580f), Color.white, false);
+        if (baseCable != null)
+        {
+            _cableFillImage.type = Image.Type.Filled;
+            _cableFillImage.fillMethod = Image.FillMethod.Horizontal;
+            _cableFillImage.fillOrigin = (int)Image.OriginHorizontal.Left;
+            _cableFillImage.fillAmount = 0f;
+        }
+        else
+        {
+            _cableFillImage.color = ColElectricCyan;
+        }
 
-        // 4. Fiber Optic Cable Bridge
-        var cable = CreatePanel(transform, "DataCable", new Vector2(0.24f, 0.52f), new Vector2(0.76f, 0.535f), new Color(0f, 0.85f, 1f, 0.85f));
-        _cableRt = cable.rectTransform;
-
-        // 5. The Running Courier carrying the packet
+        // 5. Animated Chibi Courier gliding right on top of the cable
         var courierGo = new GameObject("CourierRunner", typeof(RectTransform), typeof(Image));
         courierGo.transform.SetParent(transform, false);
         _courierRt = courierGo.GetComponent<RectTransform>();
-        _courierRt.anchorMin = new Vector2(0.24f, 0.53f);
-        _courierRt.anchorMax = new Vector2(0.24f, 0.53f);
+        _courierRt.anchorMin = new Vector2(0.235f, 0.578f);
+        _courierRt.anchorMax = new Vector2(0.235f, 0.578f);
         _courierRt.pivot = new Vector2(0.5f, 0f);
-        _courierRt.sizeDelta = new Vector2(96f, 96f);
+        _courierRt.sizeDelta = new Vector2(140f, 86f);
 
         _courierImage = courierGo.GetComponent<Image>();
-        if (_courierFrames != null && _courierFrames.Length > 0 && _courierFrames[0] != null)
-        {
-            _courierImage.sprite = _courierFrames[0];
-        }
+        _courierImage.preserveAspect = true;
+        _courierImage.raycastTarget = false;
+        if (_chibiFrames != null && _chibiFrames.Length > 0 && _chibiFrames[0] != null)
+            _courierImage.sprite = _chibiFrames[0];
 
-        // Glowing Data Packet carried by Courier
-        var packetGo = new GameObject("CourierPacketGlow", typeof(RectTransform), typeof(Image));
-        packetGo.transform.SetParent(courierGo.transform, false);
-        var packetRt = packetGo.GetComponent<RectTransform>();
-        packetRt.anchoredPosition = new Vector2(22f, 48f);
-        packetRt.sizeDelta = new Vector2(28f, 28f);
-        _packetGlowImage = packetGo.GetComponent<Image>();
-        var pkgSprite = Resources.Load<Sprite>("GeneratedArt/packet_integrity_icon") ?? Resources.Load<Sprite>("GeneratedArt/package_backpack");
-        if (pkgSprite != null) _packetGlowImage.sprite = pkgSprite;
-        _packetGlowImage.color = new Color(1f, 0.85f, 0.2f, 1f);
+        // 6. Bottom Jagged Telemetry Console (Info_1)
+        var info1Img = CreateSprite(
+            transform,
+            "TelemetryConsole",
+            _info1Sprite,
+            new Vector2(0.14f, 0.070f),
+            new Vector2(0.86f, 0.295f),
+            Color.white,
+            false);
+        if (_info1Sprite == null) info1Img.color = new Color32(0, 47, 64, 240);
+        AttachEdgeWave(info1Img.gameObject, ampY: 2.6f, ampX: 1.5f, phase: 1.7f);
 
-        // 6. Progress Bar (Bottom)
-        var barBg = CreatePanel(transform, "ProgressBar_BG", new Vector2(0.25f, 0.18f), new Vector2(0.75f, 0.21f), new Color(0.1f, 0.16f, 0.25f, 1f));
-        _progressBarFill = CreatePanel(barBg.transform, "Fill", Vector2.zero, new Vector2(0f, 1f), new Color(0f, 1f, 0.9f, 1f));
+        _progressPercentText = CreateText(info1Img.transform, "ProgressPercent", new Vector2(0.09f, 0.70f), new Vector2(0.91f, 0.88f), 20, Color.white, mono: true);
+        _progressPercentText.fontStyle = FontStyle.Bold;
+        _progressPercentText.alignment = TextAnchor.MiddleLeft;
+        _progressPercentText.text = "STREAMING DATA PACKETS: 0%  [0 KB / 128 KB]";
 
-        _progressPercentText = CreateText(transform, "ProgressPercent", new Vector2(0.25f, 0.22f), new Vector2(0.75f, 0.26f), 18, Color.white);
-        _progressPercentText.text = "BUFFERING STREAM: 0% [0 KB / 128 KB]";
+        var barTrack = CreatePanel(info1Img.transform, "ProgressBar_BG", new Vector2(0.09f, 0.59f), new Vector2(0.91f, 0.64f), new Color32(0, 18, 28, 235));
+        _progressBarFill = CreatePanel(barTrack.transform, "Fill", Vector2.zero, new Vector2(0f, 1f), ColElectricCyan);
 
-        // 7. Live TCP Handshake Log Console
-        _logConsole = CreateText(transform, "LogConsole", new Vector2(0.25f, 0.05f), new Vector2(0.75f, 0.16f), 14, new Color(0.55f, 0.85f, 1f, 0.8f));
+        _logConsole = CreateText(info1Img.transform, "LogConsole", new Vector2(0.09f, 0.12f), new Vector2(0.91f, 0.56f), 15, new Color(0.58f, 0.92f, 1f, 0.95f), mono: true);
         _logConsole.alignment = TextAnchor.UpperLeft;
+
+        // 7. Bottom Footer Bar (edge-only top wave)
+        var footerImg = CreateSprite(transform, "LoadingFooter", _footerSprite, new Vector2(0f, 0f), new Vector2(1f, 0.044f), Color.white, false);
+        if (_footerSprite == null) footerImg.color = new Color32(14, 14, 14, 255);
+        var footerWave = footerImg.gameObject.AddComponent<UIWaterWaveEffect>();
+        footerWave.edgeOnly = true;
+        footerWave.segmentsX = 28;
+        footerWave.segmentsY = 4;
+        footerWave.topEdgeStart = 0.65f;
+        footerWave.bottomEdgeEnd = 0.0f;
+        footerWave.sideEdgeWidth = 0.0f;
+        footerWave.amplitudeY = 2.4f;
+        footerWave.amplitudeX = 0f;
+        footerWave.frequencyX = 16f;
+        footerWave.waveSpeed = 2.2f;
+
+        var modeLbl = CreateText(footerImg.transform, "FooterMode", new Vector2(0.015f, 0.12f), new Vector2(0.32f, 0.88f), 14, Color.white, mono: false);
+        modeLbl.fontStyle = FontStyle.Bold;
+        modeLbl.alignment = TextAnchor.MiddleLeft;
+        modeLbl.text = "CARRY IT OUT  //  DATA TRANSFER";
+
+        _footerTipText = CreateText(footerImg.transform, "FooterTip", new Vector2(0.365f, 0.08f), new Vector2(0.985f, 0.84f), 13, Color.white, mono: true);
+        _footerTipText.alignment = TextAnchor.MiddleRight;
+        _footerTipText.text = LoadingTips[0];
+    }
+
+    private static void AttachEdgeWave(GameObject go, float ampY, float ampX, float phase)
+    {
+        var wave = go.AddComponent<UIWaterWaveEffect>();
+        wave.edgeOnly = true;
+        wave.segmentsX = 28;
+        wave.segmentsY = 8;
+        wave.amplitudeY = ampY;
+        wave.amplitudeX = ampX;
+        wave.frequencyX = 14f;
+        wave.frequencyY = 6.5f;
+        wave.waveSpeed = 2.3f;
+        wave.phaseOffset = phase;
+        wave.topEdgeStart = 0.78f;
+        wave.bottomEdgeEnd = 0.22f;
+        wave.sideEdgeWidth = 0.05f;
     }
 
     private IEnumerator LoadSceneRoutine(string sceneName, string originName, string destName)
@@ -186,6 +310,9 @@ public class PacketCourierLoadingScreen : MonoBehaviour
             _canvasGroup.alpha = 0f;
             _canvasGroup.blocksRaycasts = true;
         }
+
+        _tipIndex = (_tipIndex + 1) % LoadingTips.Length;
+        if (_footerTipText != null) _footerTipText.text = LoadingTips[_tipIndex];
 
         // 1. Duck current BGM immediately when entering warp/loading screen
         AudioManager.DuckBGMForWarp(0.12f, 0.4f);
@@ -210,43 +337,44 @@ public class PacketCourierLoadingScreen : MonoBehaviour
             }
         }
 
-        // Set Sector Intro labels
         if (isWorldScene)
         {
             string worldTitle = WorldRules.Title(targetWorld - 1).ToUpperInvariant();
             if (_headerText != null)
             {
                 _headerText.text = TutorialWorldBuilder.IsTutorialWorldActive
-                    ? "WORLD 00 — TUTORIAL\nMenyiapkan arena latihan..."
-                    : $"WORLD {targetWorld} — {worldTitle}\nMenuju Stage {targetSegment}...";
+                    ? "WORLD 00 // TUTORIAL"
+                    : $"WORLD 0{targetWorld} // {worldTitle}";
+            }
+            if (_subHeaderText != null)
+            {
+                _subHeaderText.text = TutorialWorldBuilder.IsTutorialWorldActive
+                    ? "MENYIAPKAN ZONA LATIHAN KURIR..."
+                    : $"MENGIRIM PAKET MENUJU STAGE {targetSegment}...";
             }
             _serverDestText.text = string.IsNullOrEmpty(destName)
-                ? $"SERVER B: {worldTitle}\n10.0.{targetWorld}.{targetSegment}\nSiap menerima paket"
+                ? $"SERVER B: {worldTitle}\n10.0.{targetWorld}.{targetSegment}\nSIAP MENERIMA [RX]"
                 : destName;
         }
         else if (sceneName == "Hub")
         {
-            if (_headerText != null)
-            {
-                _headerText.text = "WORLD SELESAI\nKembali ke Hub...";
-            }
+            if (_headerText != null) _headerText.text = "WORLD SELESAI // HUB";
+            if (_subHeaderText != null) _subHeaderText.text = "MENGEMBALIKAN KONEKSI KE RELAY HUB...";
             _serverDestText.text = string.IsNullOrEmpty(destName)
-                ? "HUB KURIR\n127.0.0.1\nKoneksi aman"
+                ? "HUB KURIR\n127.0.0.1\nKONEKSI AMAN"
                 : destName;
         }
         else if (sceneName == "Menu")
         {
-            if (_headerText != null)
-            {
-                _headerText.text = "MENU UTAMA\nKembali ke layar awal...";
-            }
+            if (_headerText != null) _headerText.text = "CARRY IT OUT // MENU";
+            if (_subHeaderText != null) _subHeaderText.text = "DISCONNECTING SESSION STREAM...";
             _serverDestText.text = string.IsNullOrEmpty(destName)
-                ? "MENU UTAMA\nSiap berangkat"
+                ? "MENU UTAMA\nSTANDBY [RX]"
                 : destName;
         }
 
         _serverOriginText.text = string.IsNullOrEmpty(originName)
-            ? $"SERVER A\n192.168.{curWorld}.{curSegment}\nWorld {curWorld} Stage {curSegment}"
+            ? $"SERVER A\n192.168.{curWorld}.{curSegment}\nWORLD {curWorld} STAGE {curSegment}"
             : originName;
 
         _consoleLines.Clear();
@@ -257,10 +385,9 @@ public class PacketCourierLoadingScreen : MonoBehaviour
         }
         else
         {
-            AddLog($"[ROUTE TRACE] Hop 1: Gateway 10.0.0.1 -> Transit Cable OK.");
+            AddLog("[ROUTE TRACE] Hop 1: Gateway 10.0.0.1 -> Transit Fiber OK.");
         }
 
-        // Determine destination audio track
         AudioManager.BGMTrack targetTrack = isWorldScene ? AudioManager.GetWorldBGMTrack(targetWorld - 1) :
                                            (sceneName == "Hub" ? AudioManager.BGMTrack.SafeZone :
                                            (sceneName == "Menu" ? AudioManager.BGMTrack.Menu : AudioManager.BGMTrack.None));
@@ -274,6 +401,7 @@ public class PacketCourierLoadingScreen : MonoBehaviour
         {
             elapsed += Time.unscaledDeltaTime;
             _canvasGroup.alpha = Mathf.Lerp(0f, 1f, elapsed / fadeIn);
+            AnimateCourier(0f);
             yield return null;
         }
         _canvasGroup.alpha = 1f;
@@ -305,17 +433,8 @@ public class PacketCourierLoadingScreen : MonoBehaviour
             float timeNorm = Mathf.Clamp01(timer / minTransferTime);
             displayProgress = Mathf.Min(asyncNorm, timeNorm);
 
-            // Animate Courier Running along the cable
             AnimateCourier(displayProgress);
 
-            // Animate Packet Glow pulse
-            if (_packetGlowImage != null)
-            {
-                float pulse = 0.8f + 0.2f * Mathf.Sin(Time.unscaledTime * 14f);
-                _packetGlowImage.rectTransform.localScale = Vector3.one * pulse;
-            }
-
-            // Update Progress Bar
             if (_progressBarFill != null)
             {
                 _progressBarFill.rectTransform.anchorMax = new Vector2(displayProgress, 1f);
@@ -323,17 +442,15 @@ public class PacketCourierLoadingScreen : MonoBehaviour
             if (_progressPercentText != null)
             {
                 int kb = (int)(displayProgress * 128f);
-                _progressPercentText.text = $"STREAMING DATA PACKETS: {(int)(displayProgress * 100f)}% [{kb} KB / 128 KB]";
+                _progressPercentText.text = $"STREAMING DATA PACKETS: {(int)(displayProgress * 100f)}%  [{kb} KB / 128 KB]";
             }
 
-            // If transitioning to another world / track, fade out current track completely before scene switch
             if (isDifferentTrack && !trackFaded && timer > minTransferTime * 0.65f)
             {
                 trackFaded = true;
                 AudioManager.FadeOutBGM(0.4f);
             }
 
-            // Dynamic Handshake Logs
             if (timer > 0.25f && logStep == 0)
             {
                 AddLog("[ACK RECEIVED] SYN-ACK received. RTT latency: 14ms.");
@@ -358,12 +475,12 @@ public class PacketCourierLoadingScreen : MonoBehaviour
             yield return null;
         }
 
-        // Complete! Activate scene
         if (asyncOp != null)
         {
             asyncOp.allowSceneActivation = true;
             while (!asyncOp.isDone)
             {
+                AnimateCourier(1f);
                 yield return null;
             }
         }
@@ -375,6 +492,7 @@ public class PacketCourierLoadingScreen : MonoBehaviour
         {
             elapsed += Time.unscaledDeltaTime;
             _canvasGroup.alpha = Mathf.Lerp(1f, 0f, elapsed / fadeOut);
+            AnimateCourier(1f);
             yield return null;
         }
 
@@ -388,29 +506,54 @@ public class PacketCourierLoadingScreen : MonoBehaviour
 
     private void AnimateCourier(float progress)
     {
-        if (_courierRt == null) return;
+        float dt = Time.unscaledDeltaTime;
+        float t = Time.unscaledTime;
 
-        // Stride across the cable: anchor X smoothly runs from Server A (0.24) to Server B (0.76)
-        float startX = 0.24f;
-        float endX = 0.74f;
-        float curX = Mathf.Lerp(startX, endX, progress);
-
-        // Gentle footstep bounce
-        float bob = Mathf.Abs(Mathf.Sin(Time.unscaledTime * 16f)) * 8f;
-
-        _courierRt.anchorMin = new Vector2(curX, 0.53f);
-        _courierRt.anchorMax = new Vector2(curX, 0.53f);
-        _courierRt.anchoredPosition = new Vector2(0f, bob);
-
-        // Frame cycle
-        _frameTimer += Time.unscaledDeltaTime;
-        if (_frameTimer >= 0.08f)
+        if (_discRt != null)
         {
-            _frameTimer = 0f;
-            _currentFrame = (_currentFrame + 1) % 4;
-            if (_courierFrames != null && _courierFrames.Length > _currentFrame && _courierFrames[_currentFrame] != null)
+            _discRt.Rotate(0f, 0f, -10f * dt);
+        }
+
+        // Cycle 3-frame animated twisted pixel cable
+        if (_cableFillImage != null && _cableFrames != null && _cableFrames.Length > 0)
+        {
+            if (_cableFillImage.type == Image.Type.Filled)
             {
-                _courierImage.sprite = _courierFrames[_currentFrame];
+                _cableFillImage.fillAmount = progress;
+            }
+            _cableTimer += dt;
+            if (_cableTimer >= 1f / 12f)
+            {
+                _cableTimer = 0f;
+                _cableFrameIdx = (_cableFrameIdx + 1) % _cableFrames.Length;
+                if (_cableFrames[_cableFrameIdx] != null)
+                {
+                    _cableFillImage.sprite = _cableFrames[_cableFrameIdx];
+                }
+            }
+        }
+
+        // Animate Chibi Courier gliding right on top of the cable
+        if (_courierRt != null)
+        {
+            float curX = Mathf.Lerp(0.235f, 0.765f, progress);
+            float bob = Mathf.Abs(Mathf.Sin(t * 10f)) * 5f;
+            float tilt = Mathf.Sin(t * 7f) * 3.5f;
+
+            _courierRt.anchorMin = new Vector2(curX, 0.578f);
+            _courierRt.anchorMax = new Vector2(curX, 0.578f);
+            _courierRt.anchoredPosition = new Vector2(0f, bob);
+            _courierRt.localRotation = Quaternion.Euler(0f, 0f, tilt);
+
+            _chibiTimer += dt;
+            if (_chibiTimer >= 1f / 6f && _chibiFrames != null && _chibiFrames.Length > 0)
+            {
+                _chibiTimer = 0f;
+                _chibiFrameIdx = (_chibiFrameIdx + 1) % _chibiFrames.Length;
+                if (_chibiFrames[_chibiFrameIdx] != null && _courierImage != null)
+                {
+                    _courierImage.sprite = _chibiFrames[_chibiFrameIdx];
+                }
             }
         }
     }
@@ -436,10 +579,19 @@ public class PacketCourierLoadingScreen : MonoBehaviour
         rt.offsetMax = Vector2.zero;
         var img = go.GetComponent<Image>();
         img.color = color;
+        img.raycastTarget = false;
         return img;
     }
 
-    private static Text CreateText(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, int fontSize, Color color)
+    private static Image CreateSprite(Transform parent, string name, Sprite sprite, Vector2 anchorMin, Vector2 anchorMax, Color color, bool preserveAspect)
+    {
+        var img = CreatePanel(parent, name, anchorMin, anchorMax, color);
+        img.sprite = sprite;
+        img.preserveAspect = preserveAspect;
+        return img;
+    }
+
+    private static Text CreateText(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax, int fontSize, Color color, bool mono)
     {
         var go = new GameObject(name, typeof(RectTransform), typeof(Text));
         go.transform.SetParent(parent, false);
@@ -449,7 +601,7 @@ public class PacketCourierLoadingScreen : MonoBehaviour
         rt.offsetMin = Vector2.zero;
         rt.offsetMax = Vector2.zero;
         var txt = go.GetComponent<Text>();
-        txt.font = fontSize >= 22 ? PixelUIKit.GetDisplayFont() : PixelUIKit.GetMonoFont();
+        txt.font = mono ? PixelUIKit.GetMonoFont() : PixelUIKit.GetDisplayFont();
         txt.fontSize = fontSize;
         txt.alignment = TextAnchor.MiddleCenter;
         txt.color = color;

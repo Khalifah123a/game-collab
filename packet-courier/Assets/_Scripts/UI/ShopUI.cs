@@ -431,12 +431,30 @@ public class ShopUI : MonoBehaviour
         _panelRt.sizeDelta = new Vector2(1180f, 640f);
         _panelRt.anchoredPosition = Vector2.zero;
 
+        // Custom High-Res AI Shop Art Backdrop (if present)
+        var aiShopBg = Resources.Load<Sprite>("GeneratedUI/shop_ui_screen");
+        if (aiShopBg != null)
+        {
+            var bgGo = new GameObject("AIShopBackdrop", typeof(RectTransform), typeof(Image));
+            bgGo.transform.SetParent(panelGo.transform, false);
+            var bgRt = bgGo.GetComponent<RectTransform>();
+            bgRt.anchorMin = Vector2.zero;
+            bgRt.anchorMax = Vector2.one;
+            bgRt.offsetMin = Vector2.zero;
+            bgRt.offsetMax = Vector2.zero;
+            var bgImg = bgGo.GetComponent<Image>();
+            bgImg.sprite = aiShopBg;
+            bgImg.color = new Color(1f, 1f, 1f, 0.22f);
+            bgImg.preserveAspect = false;
+            bgImg.raycastTarget = false;
+        }
+
         PixelUIKit.CreateSteppedPanel(
             panelGo.transform,
             "PanelBacking",
             Vector2.zero,
             Vector2.one,
-            PixelUIKit.CardDark,
+            new Color32(8, 14, 24, 230),
             PixelUIKit.BorderSlate,
             PixelUIKit.Mint,
             5);

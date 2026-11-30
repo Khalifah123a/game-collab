@@ -31,10 +31,21 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
     private bool returning;
     private float lostSight;
     private float _flashTimer;
+    private float _contactDamageTimer;
     private Vector3 _baseScale = Vector3.one;
     private Vector2 _squash = Vector2.one;
     private SpriteRenderer _slashTelegraph;
     private static Sprite _telegraphSprite;
+
+    private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
+    {
+        if (source == null || source.Length == 0 || count <= 0) return new Sprite[0];
+        int s = Mathf.Clamp(start, 0, source.Length - 1);
+        int len = Mathf.Min(count, source.Length - s);
+        var arr = new Sprite[len];
+        for (int i = 0; i < len; i++) arr[i] = source[s + i];
+        return arr;
+    }
 
     private static Sprite GetTelegraphSprite()
     {
@@ -50,25 +61,36 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
 
     private float ResolveHalfHeight()
     {
+        float scaleY = Mathf.Max(0.1f, Mathf.Abs(_baseScale.y > 0.05f ? _baseScale.y : transform.localScale.y));
         if (sprite != null && sprite.sprite != null)
         {
-            return sprite.sprite.rect.height / (2f * sprite.sprite.pixelsPerUnit);
+            return (sprite.sprite.rect.height / (2f * sprite.sprite.pixelsPerUnit)) * scaleY;
         }
-        return 0.6f;
+        var col = GetComponent<Collider2D>();
+        if (col != null) return Mathf.Max(0.35f, col.bounds.extents.y);
+        return 0.6f * scaleY;
     }
 
     private float? FindGroundSurfaceY()
     {
+        float halfHeight = ResolveHalfHeight();
         Vector2 footOrigin = body.position + Vector2.up * 0.4f;
-        foreach (var hit in Physics2D.RaycastAll(footOrigin, Vector2.down, 1.4f))
+        float castDist = Mathf.Max(1.6f, halfHeight + 1.4f);
+        RaycastHit2D bestHit = default;
+        float bestDist = float.MaxValue;
+        foreach (var groundHit in Physics2D.RaycastAll(footOrigin, Vector2.down, castDist))
         {
-            if (hit.collider != null && !hit.collider.isTrigger && hit.collider.gameObject != gameObject
-                && !hit.collider.transform.IsChildOf(transform) && hit.normal.y > 0.5f)
+            if (groundHit.collider != null && !groundHit.collider.isTrigger && groundHit.collider.gameObject != gameObject
+                && !groundHit.collider.transform.IsChildOf(transform)
+                && groundHit.collider.GetComponentInParent<PlayerController>() == null
+                && groundHit.collider.GetComponentInParent<IEnemyDamageable>() == null
+                && groundHit.normal.y > 0.5f && groundHit.distance < bestDist)
             {
-                return hit.point.y;
+                bestDist = groundHit.distance;
+                bestHit = groundHit;
             }
         }
-        return null;
+        return bestHit.collider != null ? bestHit.point.y : (float?)null;
     }
 
     private void Awake()
@@ -78,8 +100,9 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
         body = GetComponent<Rigidbody2D>();
         body.bodyType = RigidbodyType2D.Kinematic;
         body.gravityScale = 0;
+        body.constraints = RigidbodyConstraints2D.FreezeRotation;
         body.interpolation = RigidbodyInterpolation2D.Interpolate;
-        foreach (var collider in GetComponents<Collider2D>()) collider.isTrigger = true;
+        foreach (var collider in GetComponentsInChildren<Collider2D>()) collider.isTrigger = true;
         sprite = GetComponent<SpriteRenderer>();
         if (sprite == null) sprite = gameObject.AddComponent<SpriteRenderer>();
         if (customSpriteAnimator == null) customSpriteAnimator = GetComponent<ModularSpriteAnimator>();
@@ -90,8 +113,14 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
         }
         if (sprite != null)
         {
-            if (sprite.sprite == null || sprite.sprite.name.Contains("Box"))
-                sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy");
+            if (sprite.sprite == null || sprite.sprite.name.Contains("Box") || sprite.sprite.name.Equals("enemy", System.StringComparison.OrdinalIgnoreCase))
+            {
+                var groundSprites = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Idle");
+                if (groundSprites != null && groundSprites.Length > 0)
+                    sprite.sprite = groundSprites[0];
+                else
+                    sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy");
+            }
             if (sprite.sortingOrder < 8) sprite.sortingOrder = 10;
             baseColor = sprite.color.a < 0.2f ? Color.white : sprite.color;
             sprite.color = baseColor;
@@ -119,30 +148,22 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
 
     public void SnapToGroundSurface()
     {
-        float halfHeight = 0.6f;
-        if (sprite != null && sprite.sprite != null)
-        {
-            halfHeight = sprite.sprite.rect.height / (2f * sprite.sprite.pixelsPerUnit);
-        }
-        else
-        {
-            var col = GetComponent<Collider2D>();
-            if (col != null) halfHeight = col.bounds.extents.y;
-        }
-
+        float halfHeight = ResolveHalfHeight();
         Vector2 origin = (Vector2)transform.position + Vector2.up * 1.5f;
         RaycastHit2D bestHit = default;
         float bestDist = float.MaxValue;
-        foreach (var hit in Physics2D.RaycastAll(origin, Vector2.down, 6.0f))
+        foreach (var groundHit in Physics2D.RaycastAll(origin, Vector2.down, 6.0f))
         {
-            if (hit.collider == null || hit.collider.isTrigger) continue;
-            if (hit.collider.gameObject == gameObject) continue;
-            if (hit.collider.transform.IsChildOf(transform)) continue;
-            if (hit.normal.y < 0.5f) continue;
-            if (hit.distance < bestDist)
+            if (groundHit.collider == null || groundHit.collider.isTrigger) continue;
+            if (groundHit.collider.gameObject == gameObject) continue;
+            if (groundHit.collider.transform.IsChildOf(transform)) continue;
+            if (groundHit.collider.GetComponentInParent<PlayerController>() != null) continue;
+            if (groundHit.collider.GetComponentInParent<IEnemyDamageable>() != null) continue;
+            if (groundHit.normal.y < 0.5f) continue;
+            if (groundHit.distance < bestDist)
             {
-                bestDist = hit.distance;
-                bestHit = hit;
+                bestDist = groundHit.distance;
+                bestHit = groundHit;
             }
         }
 
@@ -161,13 +182,29 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
         {
             home = transform.position;
         }
-        foreach (var c in GetComponents<Collider2D>()) c.isTrigger = true;
+        if (Mathf.Abs(pointA.x - pointB.x) < 0.5f)
+        {
+            pointA = new Vector2(-3.5f, 0f);
+            pointB = new Vector2(3.5f, 0f);
+        }
+        if (body != null)
+        {
+            body.bodyType = RigidbodyType2D.Kinematic;
+            body.gravityScale = 0f;
+        }
+        foreach (var c in GetComponentsInChildren<Collider2D>()) c.isTrigger = true;
         if (sprite == null) sprite = GetComponent<SpriteRenderer>();
         if (sprite == null) sprite = gameObject.AddComponent<SpriteRenderer>();
         if (sprite != null)
         {
-            if (sprite.sprite == null || sprite.sprite.name.Contains("Box"))
-                sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy");
+            if (sprite.sprite == null || sprite.sprite.name.Contains("Box") || sprite.sprite.name.Equals("enemy", System.StringComparison.OrdinalIgnoreCase))
+            {
+                var groundSprites = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Idle");
+                if (groundSprites != null && groundSprites.Length > 0)
+                    sprite.sprite = groundSprites[0];
+                else
+                    sprite.sprite = Resources.Load<Sprite>("GeneratedArt/enemy");
+            }
             if (sprite.sortingOrder < 8) sprite.sortingOrder = 10;
             if (baseColor.a < 0.2f) baseColor = Color.white;
             sprite.color = baseColor;
@@ -194,6 +231,32 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
             if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
             customSpriteAnimator.targetRenderer = sprite;
             customSpriteAnimator.ApplyProfile(resolved, overwriteExisting: !inlineHasArt);
+        }
+
+        if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
+        if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
+        {
+            var idleFrames = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Idle");
+            var chaseFrames = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Chase");
+            var attackFrames = Resources.LoadAll<Sprite>("EnemySprites/Ground.Enemy/GroundEnemy_Attack");
+
+            if (idleFrames != null && idleFrames.Length > 0)
+            {
+                customSpriteAnimator.defaultSprite = idleFrames[0];
+                customSpriteAnimator.invertFacing = true; // GroundEnemy pixel-art faces LEFT by default
+                customSpriteAnimator.AddState("Idle", idleFrames, 7f, true);
+                customSpriteAnimator.AddState("Walk", (chaseFrames != null && chaseFrames.Length > 0) ? chaseFrames : idleFrames, 9f, true);
+                if (chaseFrames != null && chaseFrames.Length > 0)
+                    customSpriteAnimator.AddState("Chase", chaseFrames, 13f, true);
+                if (attackFrames != null && attackFrames.Length > 0)
+                {
+                    customSpriteAnimator.AddState("Windup", SliceFrames(attackFrames, 0, 2), 8f, false);
+                    customSpriteAnimator.AddState("Attack", attackFrames, 13f, false);
+                }
+                customSpriteAnimator.AddState("Hurt", idleFrames, 12f, false);
+                customSpriteAnimator.AddState("Death", idleFrames, 8f, false);
+                customSpriteAnimator.visualScaleMultiplier = 1.6f;
+            }
         }
 
         if (customSpriteAnimator != null && sprite != null)
@@ -225,6 +288,12 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
     {
         if (currentState == State.Dead) return;
         _flashTimer -= Time.fixedDeltaTime;
+        _contactDamageTimer -= Time.fixedDeltaTime;
+        if (body != null && body.bodyType != RigidbodyType2D.Kinematic)
+        {
+            body.bodyType = RigidbodyType2D.Kinematic;
+            body.gravityScale = 0f;
+        }
         float halfHeight = ResolveHalfHeight();
         float? groundY = FindGroundSurfaceY();
 
@@ -248,6 +317,7 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
             return;
         }
         if (!player) player = PlayerHealth.Instance;
+        if (!player) player = FindAnyObjectByType<PlayerHealth>();
         if (!player || player.isDead)
         {
             body.linearVelocity = Vector2.zero;
@@ -265,18 +335,32 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
             }
         }
 
-        Vector2 delta = player.transform.position - transform.position;
+        Vector2 eyePos = (Vector2)transform.position + Vector2.up * (halfHeight + 0.2f);
+        Vector2 playerCenter = (Vector2)player.transform.position + Vector2.up * 0.5f;
+        Vector2 delta = playerCenter - eyePos;
         timer -= Time.fixedDeltaTime;
         bool safe = SafeZone.IsPlayerSafe;
-        bool visible = !safe && delta.magnitude < detectionRadius && Mathf.Abs(delta.y) < 4;
-        foreach (var wall in Physics2D.RaycastAll(transform.position, delta.normalized, delta.magnitude))
-            if (!wall.collider.isTrigger && !wall.collider.GetComponent<PlayerController>() && wall.collider.gameObject != gameObject) visible = false;
+        bool visible = !safe && delta.magnitude < detectionRadius && Mathf.Abs(delta.y) < 4.5f;
+        if (visible)
+        {
+            foreach (var wall in Physics2D.RaycastAll(eyePos, delta.normalized, delta.magnitude))
+            {
+                if (wall.collider != null && !wall.collider.isTrigger && wall.collider.gameObject != gameObject
+                    && !wall.collider.transform.IsChildOf(transform)
+                    && wall.collider.GetComponentInParent<PlayerController>() == null
+                    && wall.collider.GetComponentInParent<IEnemyDamageable>() == null)
+                {
+                    visible = false;
+                    break;
+                }
+            }
+        }
         // Safe Zone drops the telegraph mid-swing as well as blocking a fresh one.
         if (safe && (currentState == State.Windup || currentState == State.Attack)) { currentState = State.Patrol; hit = false; }
         if (currentState == State.Windup && timer <= 0) { currentState = State.Attack; timer = 0.15f; hit = false; }
         else if (currentState == State.Attack)
         {
-            if (!hit && delta.x * lockedDirection > 0 && Mathf.Abs(delta.x) < 1.7f && Mathf.Abs(delta.y) < 1.2f)
+            if (!hit && delta.x * lockedDirection >= -0.35f && Mathf.Abs(delta.x) < 1.75f && Mathf.Abs(delta.y) < 1.25f)
             {
                 hit = true;
                 var combat = player.GetComponent<PlayerCombat>();
@@ -293,7 +377,8 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
                 else if (!player.IsInvulnerable)
                 {
                     player.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
-                    player.GetComponent<PlayerController>().Knockback(new Vector2(lockedDirection, 0));
+                    var pc = player.GetComponent<PlayerController>();
+                    if (pc != null) pc.Knockback(new Vector2(lockedDirection, 0));
                 }
             }
             if (timer <= 0) { currentState = State.Recovery; timer = damageCooldown; }
@@ -307,8 +392,8 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
             if (returning && Mathf.Abs(body.position.x - home.x) < 0.5f) returning = false;
             bool pursuing = !returning && (visible || currentState == State.Chase && lostSight < 0.6f);
             currentState = pursuing ? State.Chase : State.Patrol;
-            if (visible && !returning && Mathf.Abs(delta.x) <= 1.6f && Mathf.Abs(delta.y) < 1.2f)
-            { currentState = State.Windup; lockedDirection = Mathf.Sign(delta.x); timer = 0.4f; }
+            if (visible && !returning && Mathf.Abs(delta.x) <= 1.65f && Mathf.Abs(delta.y) < 1.25f)
+            { currentState = State.Windup; lockedDirection = delta.x >= 0f ? 1f : -1f; direction = lockedDirection; timer = 0.38f; }
         }
         float velocity = 0;
         if (currentState == State.Patrol || currentState == State.Chase)
@@ -316,34 +401,53 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
             float x = body.position.x;
             if (x <= home.x + pointA.x) direction = 1;
             if (x >= home.x + pointB.x) direction = -1;
-            if (currentState == State.Chase) direction = Mathf.Sign(delta.x);
-            else if (returning || x < home.x + pointA.x || x > home.x + pointB.x) direction = Mathf.Sign(home.x - x);
-            bool inside = Mathf.Abs(x + direction * 0.3f - home.x) <= chaseRadius + 0.5f;
-            
-            bool groundAhead = false;
-            foreach (var groundHit in Physics2D.RaycastAll(body.position + new Vector2(direction * 0.65f, 0.2f), Vector2.down, 1.4f))
-                if (!groundHit.collider.isTrigger && !groundHit.collider.GetComponent<PlayerController>()) groundAhead = true;
-            
-            bool blocked = false;
-            foreach (var wall in Physics2D.RaycastAll(body.position + Vector2.up * 0.15f, Vector2.right * direction, 0.75f))
+            if (currentState == State.Chase)
             {
-                if (!wall.collider.isTrigger && !wall.collider.GetComponent<PlayerController>() && wall.collider.gameObject != gameObject)
+                if (Mathf.Abs(delta.x) > 0.05f) direction = delta.x > 0f ? 1f : -1f;
+            }
+            else if (returning || x < home.x + pointA.x || x > home.x + pointB.x)
+            {
+                direction = (home.x - x) >= 0f ? 1f : -1f;
+            }
+            bool inside = Mathf.Abs(x + direction * 0.3f - home.x) <= chaseRadius + 0.5f;
+
+            float groundCheckDist = Mathf.Max(1.6f, halfHeight + 1.4f);
+            bool groundAhead = false;
+            foreach (var groundHit in Physics2D.RaycastAll(body.position + new Vector2(direction * 0.65f, 0.25f), Vector2.down, groundCheckDist))
+            {
+                if (groundHit.collider != null && !groundHit.collider.isTrigger
+                    && groundHit.collider.gameObject != gameObject
+                    && !groundHit.collider.transform.IsChildOf(transform)
+                    && groundHit.collider.GetComponentInParent<PlayerController>() == null
+                    && groundHit.collider.GetComponentInParent<IEnemyDamageable>() == null
+                    && groundHit.normal.y > 0.5f)
                 {
-                    if (Mathf.Abs(wall.normal.x) > 0.4f || wall.point.y > body.position.y - halfHeight + 0.15f)
-                    {
-                        blocked = true;
-                    }
+                    groundAhead = true;
+                    break;
+                }
+            }
+
+            bool blocked = false;
+            foreach (var wall in Physics2D.RaycastAll(body.position + Vector2.up * 0.2f, Vector2.right * direction, 0.75f))
+            {
+                if (wall.collider != null && !wall.collider.isTrigger
+                    && wall.collider.gameObject != gameObject
+                    && !wall.collider.transform.IsChildOf(transform)
+                    && wall.collider.GetComponentInParent<PlayerController>() == null
+                    && wall.collider.GetComponentInParent<IEnemyDamageable>() == null
+                    && wall.collider.GetComponent<PlatformEffector2D>() == null
+                    && Mathf.Abs(wall.normal.x) > 0.65f)
+                {
+                    blocked = true;
+                    break;
                 }
             }
 
             if (currentState == State.Patrol)
             {
-                // If facing a wall or edge in patrol, turn around immediately so it never freezes stuck against terrain
                 if (blocked || !groundAhead)
                 {
                     direction = -direction;
-                    if (direction > 0 && home.x + pointA.x < x) pointA = new Vector2(x - home.x, pointA.y);
-                    else if (direction < 0 && home.x + pointB.x > x) pointB = new Vector2(x - home.x, pointB.y);
                 }
                 else if (inside && !stationary)
                 {
@@ -467,10 +571,51 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
 
     private void OnTriggerEnter2D(Collider2D other)
     {
+        HandlePlayerContact(other);
         if (other.GetComponent<SafeZone>() != null || other.GetComponent<WorldDoor>() != null)
         {
             direction = -direction;
             currentState = State.Patrol;
+        }
+    }
+
+    private void OnTriggerStay2D(Collider2D other)
+    {
+        HandlePlayerContact(other);
+    }
+
+    private void HandlePlayerContact(Collider2D other)
+    {
+        if (currentState == State.Dead || currentState == State.Stunned || SafeZone.IsPlayerSafe || _contactDamageTimer > 0f) return;
+        var p = other.GetComponentInParent<PlayerHealth>();
+        if (p != null && !p.isDead)
+        {
+            var combat = p.GetComponent<PlayerCombat>();
+            if (combat != null && combat.IsParrying)
+            {
+                combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                currentState = State.Stunned;
+                timer = 0.65f;
+                _contactDamageTimer = damageCooldown;
+                float parryDir = Mathf.Sign(transform.position.x - p.transform.position.x);
+                if (parryDir == 0f) parryDir = -direction;
+                body.linearVelocity = new Vector2(parryDir * 3.5f, 1.2f);
+                if (warning != null) warning.gameObject.SetActive(false);
+                if (_slashTelegraph != null) _slashTelegraph.gameObject.SetActive(false);
+                return;
+            }
+            if (!p.IsInvulnerable)
+            {
+                _contactDamageTimer = Mathf.Max(0.45f, damageCooldown);
+                p.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                var pc = p.GetComponent<PlayerController>();
+                if (pc != null)
+                {
+                    float pushDir = Mathf.Sign(p.transform.position.x - transform.position.x);
+                    if (pushDir == 0f) pushDir = direction;
+                    pc.Knockback(new Vector2(pushDir, 0));
+                }
+            }
         }
     }
 }

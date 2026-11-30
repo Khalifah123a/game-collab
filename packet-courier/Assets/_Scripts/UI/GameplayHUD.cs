@@ -387,11 +387,11 @@ public class GameplayHUD : MonoBehaviour
         _ttlTagLabel = PlaceText("TTL_LabelTag", _vitalsRigRt, "TTL",
             new Vector2(76f, -9f), new Vector2(44f, 18f), 12, new Color32(0, 255, 163, 255), TextAnchor.MiddleLeft, mono: false);
         _ttlNumShadow = PlaceText("TTL_NumberShadow", _vitalsRigRt, "100",
-            new Vector2(118f, -2f), new Vector2(68f, 28f), 22, new Color32(2, 4, 8, 255), TextAnchor.MiddleLeft, mono: false);
+            new Vector2(118f, -3f), new Vector2(85f, 34f), 30, new Color32(2, 4, 8, 255), TextAnchor.MiddleLeft, mono: false);
         _ttlNumMain = PlaceText("TTL_NumberMain", _vitalsRigRt, "100",
-            new Vector2(116f, 0f), new Vector2(68f, 28f), 22, Color.white, TextAnchor.MiddleLeft, mono: false);
+            new Vector2(116f, -1f), new Vector2(85f, 34f), 30, Color.white, TextAnchor.MiddleLeft, mono: false);
         _ttlUnitLabel = PlaceText("TTL_MaxUnit", _vitalsRigRt, "/100s",
-            new Vector2(180f, -9f), new Vector2(140f, 18f), 12, new Color32(148, 163, 184, 255), TextAnchor.MiddleLeft, mono: true);
+            new Vector2(204f, -9f), new Vector2(140f, 20f), 14, new Color32(148, 163, 184, 255), TextAnchor.MiddleLeft, mono: true);
 
         // 6. Under-Slung Angled 3-Pip Stamina / Vector Dash Capacitor Rail
         Vector2[] dashPlatePoly = { new Vector2(0, 0), new Vector2(262, 0), new Vector2(252, 18), new Vector2(8, 18) };
@@ -461,27 +461,29 @@ public class GameplayHUD : MonoBehaviour
         _modeHintText = PlaceText("Mode_MicroChipHint", _vitalsRigRt, "[TAB] MODE | [Q/E] PORT",
             new Vector2(192f, -114f), new Vector2(140f, 14f), 7, new Color32(100, 149, 237, 210), TextAnchor.MiddleCenter, mono: true);
 
-        // 9. Persona 3 Reload Mandatory & Optional Quest Tracker Card under Vitals Rig
+        // 9. Persona 3 Reload Mandatory & Optional Quest Tracker Card under Vitals Rig (Enlarged & High-Visibility)
         Vector2[] questCardPoly =
         {
-            new Vector2(6, 0), new Vector2(342, 0), new Vector2(348, 6),
-            new Vector2(348, 54), new Vector2(6, 54), new Vector2(0, 48), new Vector2(0, 6)
+            new Vector2(6, 0), new Vector2(434, 0), new Vector2(440, 6),
+            new Vector2(440, 78), new Vector2(6, 78), new Vector2(0, 72), new Vector2(0, 6)
         };
-        Sprite questCardSpr = TacticalHUDGraphics.GetPolygonSprite("hud_quest_tracker_plate", 348, 54, questCardPoly,
-            new Color32(6, 16, 28, 240), new Color32(0, 215, 255, 230), 1);
-        _questTrackerPlateImg = PlaceSprite("Quest_TrackerPlate", _vitalsRigRt, new Vector2(16f, -128f), new Vector2(348f, 54f), questCardSpr);
+        Sprite questCardSpr = TacticalHUDGraphics.GetPolygonSprite("hud_quest_tracker_plate_lg", 440, 78, questCardPoly,
+            new Color32(6, 16, 28, 245), new Color32(0, 215, 255, 240), 2);
+        _questTrackerPlateImg = PlaceSprite("Quest_TrackerPlate", _vitalsRigRt, new Vector2(16f, -126f), new Vector2(440f, 78f), questCardSpr);
 
-        var leftBarRt = CreateTopLeftBox("Quest_LeftAccentBar", _vitalsRigRt, new Vector2(18f, -132f), new Vector2(4f, 46f));
+        var leftBarRt = CreateTopLeftBox("Quest_LeftAccentBar", _vitalsRigRt, new Vector2(18f, -130f), new Vector2(6f, 70f));
         _questLeftBarImg = AddSolidImage(leftBarRt, TacticalHUDGraphics.ColElectricCyan);
 
         _questHeaderText = PlaceText("Quest_HeaderTag", _vitalsRigRt, "MISI UTAMA",
-            new Vector2(28f, -131f), new Vector2(328f, 15f), 9, TacticalHUDGraphics.ColElectricCyan, TextAnchor.MiddleLeft, mono: false);
+            new Vector2(32f, -130f), new Vector2(400f, 20f), 13, TacticalHUDGraphics.ColElectricCyan, TextAnchor.MiddleLeft, mono: false);
+        _questHeaderText.fontStyle = FontStyle.Bold;
 
         _questPrimaryText = PlaceText("Quest_PrimaryObjective", _vitalsRigRt, "Ambil paket di NPC Kurir [E]",
-            new Vector2(28f, -146f), new Vector2(328f, 18f), 11, Color.white, TextAnchor.MiddleLeft, mono: false);
+            new Vector2(32f, -150f), new Vector2(400f, 26f), 16, Color.white, TextAnchor.MiddleLeft, mono: false);
+        _questPrimaryText.fontStyle = FontStyle.Bold;
 
         _questOptionalText = PlaceText("Quest_OptionalObjective", _vitalsRigRt, "Bonus: Bicara ke NPC Bounty di Safe Zone",
-            new Vector2(28f, -163f), new Vector2(328f, 15f), 9, new Color32(148, 196, 235, 235), TextAnchor.MiddleLeft, mono: true);
+            new Vector2(32f, -176f), new Vector2(400f, 22f), 13, new Color32(148, 196, 235, 245), TextAnchor.MiddleLeft, mono: true);
     }
 
     // =========================================================================
@@ -580,26 +582,27 @@ public class GameplayHUD : MonoBehaviour
             TacticalHUDGraphics.ColNeonMint, default, 0);
         _destChevronImg = PlaceSprite("Route_DestChevron", routeRt, new Vector2(546f, -17.5f), new Vector2(6f, 9f), chevSpr);
 
-        // Chamfered Boss Health Bar (only active during Boss encounters)
+        // Chamfered Boss Health Bar (only active during Boss encounters) - Scaled Up for Prominence
         _bossContainer = CreateAnchoredBox("HUD_BossBarContainer", root,
-            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -82f), new Vector2(480f, 38f));
+            new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -80f), new Vector2(560f, 48f));
         Vector2[] bossPlatePoly =
         {
-            new Vector2(8, 0), new Vector2(472, 0), new Vector2(480, 8),
-            new Vector2(472, 16), new Vector2(8, 16), new Vector2(0, 8)
+            new Vector2(10, 0), new Vector2(550, 0), new Vector2(560, 10),
+            new Vector2(550, 22), new Vector2(10, 22), new Vector2(0, 10)
         };
-        Sprite bossFrameSpr = TacticalHUDGraphics.GetPolygonSprite("hud_boss_frame", 480, 16, bossPlatePoly,
-            new Color32(22, 6, 12, 240), TacticalHUDGraphics.ColCrimson, 2);
-        PlaceSprite("Boss_BarHousing", _bossContainer, new Vector2(0f, -18f), new Vector2(480f, 16f), bossFrameSpr);
+        Sprite bossFrameSpr = TacticalHUDGraphics.GetPolygonSprite("hud_boss_frame_lg", 560, 22, bossPlatePoly,
+            new Color32(22, 6, 12, 245), TacticalHUDGraphics.ColCrimson, 2);
+        PlaceSprite("Boss_BarHousing", _bossContainer, new Vector2(0f, -20f), new Vector2(560f, 22f), bossFrameSpr);
 
-        _bossGhostRt = CreateTopLeftBox("Boss_BarGhostFill", _bossContainer, new Vector2(10f, -21f), new Vector2(460f, 10f));
+        _bossGhostRt = CreateTopLeftBox("Boss_BarGhostFill", _bossContainer, new Vector2(12f, -23f), new Vector2(536f, 16f));
         AddSolidImage(_bossGhostRt, TacticalHUDGraphics.ColGhostGold);
 
-        _bossFillRt = CreateTopLeftBox("Boss_BarMainFill", _bossContainer, new Vector2(10f, -21f), new Vector2(460f, 10f));
+        _bossFillRt = CreateTopLeftBox("Boss_BarMainFill", _bossContainer, new Vector2(12f, -23f), new Vector2(536f, 16f));
         AddSolidImage(_bossFillRt, TacticalHUDGraphics.ColCrimson);
 
         _bossTitleText = PlaceText("Boss_TitleLabel", _bossContainer, "ROOTKIT CORE",
-            new Vector2(0f, 0f), new Vector2(480f, 16f), 11, new Color32(255, 143, 163, 255), TextAnchor.MiddleCenter, mono: false);
+            new Vector2(0f, 2f), new Vector2(560f, 22f), 15, new Color32(255, 143, 163, 255), TextAnchor.MiddleCenter, mono: false);
+        _bossTitleText.fontStyle = FontStyle.Bold;
         _bossContainer.gameObject.SetActive(false);
     }
 
