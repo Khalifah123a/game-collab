@@ -112,3 +112,4 @@ InitTestScene*.unity*
 packet-courier/.omo/
 packet-courier/Assets/_Recovery/
 packet-courier/Assets/_Recovery.meta
+.claude-flow/
