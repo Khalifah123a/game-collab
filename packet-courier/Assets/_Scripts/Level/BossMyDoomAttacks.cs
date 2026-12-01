@@ -223,11 +223,13 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
     public static readonly List<BossHomingMissile> ActiveMissiles = new List<BossHomingMissile>();
 
     private Vector2 _velocity;
-    private float _speed = 13.0f;
-    private float _turnRateDeg = 235f;
+    private float _cruiseSpeed = 13.5f;
+    private float _currentSpeed = 5.5f;
+    private float _turnRateDeg = 540f;
     private float _damage = 16f;
-    private float _lifetime = 3.6f;
-    private float _homingDelay = 0.16f;
+    private float _lifetime = 4.2f;
+    private float _homingDelay = 0.05f;
+    private float _age;
     private float _sparkTimer;
     private bool _dead;
     private Transform _target;
@@ -254,12 +256,12 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         ActiveMissiles.Clear();
     }
 
-    public static BossHomingMissile Spawn(Vector2 origin, Vector2 initialDir, Sprite sprite, float speed, float turnRateDeg, float damage)
+    public static BossHomingMissile Spawn(Vector2 origin, Vector2 initialDir, Sprite sprite, float speed, float turnRateDeg, float damage, Transform target = null)
     {
         var go = new GameObject("BossHomingMissile");
         go.transform.position = origin;
         var m = go.AddComponent<BossHomingMissile>();
-        m.Initialize(initialDir, sprite, speed, turnRateDeg, damage);
+        m.Initialize(initialDir, sprite, speed, turnRateDeg, damage, target);
         return m;
     }
 
@@ -273,13 +275,16 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         ActiveMissiles.Remove(this);
     }
 
-    private void Initialize(Vector2 initialDir, Sprite sprite, float speed, float turnRateDeg, float damage)
+    private void Initialize(Vector2 initialDir, Sprite sprite, float speed, float turnRateDeg, float damage, Transform target)
     {
-        _speed = Mathf.Max(3f, speed);
-        _turnRateDeg = Mathf.Max(45f, turnRateDeg);
+        _cruiseSpeed = Mathf.Max(4f, speed);
+        // Launch at moderate pop-out speed so the initial fan spread is crisp, then whip around & accelerate straight onto the player!
+        _currentSpeed = _cruiseSpeed * 0.44f;
+        _turnRateDeg = Mathf.Max(360f, turnRateDeg);
         _damage = damage;
+        _target = target;
         Vector2 dir = initialDir.sqrMagnitude > 0.01f ? initialDir.normalized : Vector2.left;
-        _velocity = dir * _speed;
+        _velocity = dir * _currentSpeed;
 
         _sr = gameObject.AddComponent<SpriteRenderer>();
         _sr.sprite = sprite;
@@ -296,13 +301,13 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         rb.gravityScale = 0f;
 
         var tr = gameObject.AddComponent<TrailRenderer>();
-        tr.time = 0.18f;
-        tr.startWidth = 0.28f;
+        tr.time = 0.22f;
+        tr.startWidth = 0.30f;
         tr.endWidth = 0.02f;
         tr.sortingOrder = 15;
         var mat = GetTrailMaterial();
         if (mat != null) tr.sharedMaterial = mat;
-        tr.startColor = new Color(1f, 0.22f, 0.38f, 0.92f);
+        tr.startColor = new Color(1f, 0.22f, 0.38f, 0.94f);
         tr.endColor = new Color(1f, 0.1f, 0.2f, 0f);
 
         AlignToVelocity();
@@ -312,6 +317,7 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
     {
         if (_dead) return;
         float dt = Time.deltaTime;
+        _age += dt;
         _lifetime -= dt;
         if (_lifetime <= 0f)
         {
@@ -319,8 +325,18 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
             return;
         }
 
-        if (_target == null && PlayerHealth.Instance != null)
-            _target = PlayerHealth.Instance.transform;
+        if (_target == null)
+        {
+            if (PlayerHealth.Instance != null)
+            {
+                _target = PlayerHealth.Instance.transform;
+            }
+            else
+            {
+                var pc = FindAnyObjectByType<PlayerController>();
+                if (pc != null) _target = pc.transform;
+            }
+        }
 
         if (_homingDelay > 0f)
         {
@@ -329,14 +345,27 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         else if (_target != null && !SafeZone.IsPlayerSafe)
         {
             Vector2 toPlayer = ((Vector2)_target.position + Vector2.up * 0.45f) - (Vector2)transform.position;
-            if (toPlayer.sqrMagnitude > 0.04f)
+            if (toPlayer.sqrMagnitude > 0.02f)
             {
                 float curAngle = Mathf.Atan2(_velocity.y, _velocity.x) * Mathf.Rad2Deg;
                 float wantAngle = Mathf.Atan2(toPlayer.y, toPlayer.x) * Mathf.Rad2Deg;
-                float nextAngle = Mathf.MoveTowardsAngle(curAngle, wantAngle, _turnRateDeg * dt);
+                float angleDiff = Mathf.Abs(Mathf.DeltaAngle(curAngle, wantAngle));
+
+                // Corner slightly tighter when making a sharp turn, then boost full-throttle straight into the player!
+                float targetSpd = angleDiff > 50f ? _cruiseSpeed * 0.68f : _cruiseSpeed;
+                _currentSpeed = Mathf.MoveTowards(_currentSpeed, targetSpd, _cruiseSpeed * 2.8f * dt);
+
+                float effectiveTurnRate = angleDiff > 35f ? _turnRateDeg * 1.25f : _turnRateDeg;
+                float nextAngle = Mathf.MoveTowardsAngle(curAngle, wantAngle, effectiveTurnRate * dt);
                 float rad = nextAngle * Mathf.Deg2Rad;
-                _velocity = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * _speed;
+                _velocity = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * _currentSpeed;
             }
+        }
+        else
+        {
+            _currentSpeed = Mathf.MoveTowards(_currentSpeed, _cruiseSpeed, _cruiseSpeed * 2.2f * dt);
+            if (_velocity.sqrMagnitude > 0.001f)
+                _velocity = _velocity.normalized * _currentSpeed;
         }
 
         transform.position += (Vector3)(_velocity * dt);
@@ -345,7 +374,7 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         _sparkTimer -= dt;
         if (_sparkTimer <= 0f)
         {
-            _sparkTimer = 0.10f;
+            _sparkTimer = 0.09f;
             JuiceManager.SpawnRisingEmber(transform.position, new Color(1f, 0.24f, 0.38f, 0.85f));
         }
     }
@@ -393,7 +422,8 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
             return;
         }
 
-        if (!other.isTrigger && other.GetComponent<PlatformEffector2D>() == null)
+        // Brief spawn grace window so fanning missiles never prematurely pop against nearby arena ledges
+        if (_age > 0.16f && !other.isTrigger && other.GetComponent<PlatformEffector2D>() == null)
         {
             Explode(slicedByPlayer: false);
         }

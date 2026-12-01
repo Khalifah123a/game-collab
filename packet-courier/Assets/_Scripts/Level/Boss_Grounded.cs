@@ -43,7 +43,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
     [Header("Identity & Stats")]
     public string bossName = "SENTINEL_01 // CORE WARDEN";
-    public int maxHitPoints = 15;
+    public int maxHitPoints = 24;
     public int totalPhases = 3;
     [Tooltip("When true, depleting HP to 0 triggers the next phase and refills the HP bar until the final phase is beaten.")]
     public bool refillHealthEachPhase = true;
@@ -131,6 +131,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private BossFinalClashUI _clashUI;
     private GameObject _cutsceneBeaconGo;
     private GameObject _cutsceneClashCoreGo;
+    private readonly List<GameObject> _cutsceneTempObjects = new List<GameObject>();
     private Coroutine _phase3CutsceneRoutine;
     private float _dashDir = -1f;
     private Vector2 _squashScale = Vector2.one;
@@ -153,6 +154,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private static Sprite _cachedSentinelSprite;
     private static Sprite _cachedSlashArcSprite;
     private static Sprite _cachedRingSprite;
+    private static Sprite _cachedExplosionDiscSprite;
     private static Sprite[] _cachedMyDoomPillarFrames;
     private static Sprite _cachedMyDoomOrbSprite;
     private bool _usingMyDoomSprites;
@@ -425,6 +427,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         }
         if (_solidCollider != null) _solidCollider.enabled = true;
         if (_hurtboxCollider != null) _hurtboxCollider.enabled = true;
+        if (bodyRenderer != null) bodyRenderer.enabled = true;
         SnapFeetToGround();
         ApplyPhaseVisuals(1);
         SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
@@ -457,6 +460,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             Destroy(_cutsceneClashCoreGo);
             _cutsceneClashCoreGo = null;
         }
+        for (int i = _cutsceneTempObjects.Count - 1; i >= 0; i--)
+        {
+            if (_cutsceneTempObjects[i] != null) Destroy(_cutsceneTempObjects[i]);
+        }
+        _cutsceneTempObjects.Clear();
         if (_playerController != null)
         {
             _playerController.isFrozen = false;
@@ -1224,8 +1232,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         Vector2 spawnPos = (Vector2)transform.position + new Vector2(_facing * 0.78f, spawnOffY);
         Vector2 launchDir = new Vector2(_facing * 0.88f, Mathf.Clamp(arcY, 0.16f, 1.15f)).normalized;
-        float speed = _phase >= 2 ? 15.2f : 12.8f;
-        float turnDeg = _phase >= 2 ? 270f : 225f;
+        float speed = _phase >= 2 ? 15.5f : 13.2f;
+        float turnDeg = _phase >= 2 ? 660f : 540f;
+        Transform targetTransform = _playerHealth != null ? _playerHealth.transform : (_playerController != null ? _playerController.transform : null);
 
         BossHomingMissile.Spawn(
             spawnPos,
@@ -1233,7 +1242,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             _cachedMyDoomOrbSprite != null ? _cachedMyDoomOrbSprite : GetPixelSprite(),
             speed,
             turnDeg,
-            damage: 16f);
+            damage: 16f,
+            target: targetTransform);
 
         JuiceManager.SpawnHitSlashCross(spawnPos, 15f, new Color(1f, 0.28f, 0.42f, 1f), 0.75f);
         AudioManager.Play("sfx_shoot", 0.72f, UnityEngine.Random.Range(0.80f, 0.98f));
@@ -2174,13 +2184,14 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             coreInnerSr.color = Color.white;
             coreInnerSr.sortingOrder = 27;
 
-            // Harder escalating clash tuning across all 3 rounds!
-            float progress = Mathf.Lerp(0.34f, 0.26f, roundFactor);
-            float basePressure = Mathf.Lerp(0.205f, 0.285f, roundFactor);
-            float mashGain = Mathf.Lerp(0.068f, 0.060f, roundFactor);
+            // Harder escalating clash tuning across all 3 rounds + boss surge jolts in Rounds 2 & 3!
+            float progress = Mathf.Lerp(0.30f, 0.24f, roundFactor);
+            float basePressure = Mathf.Lerp(0.232f, 0.308f, roundFactor);
+            float mashGain = Mathf.Lerp(0.062f, 0.055f, roundFactor);
             float clashTime = 0f;
             float clashSparkTimer = 0f;
             float clashRumbleTimer = 0f;
+            float bossSurgeTimer = roundsWon >= 1 ? 1.55f : 99f;
             float coreMashPulse = 0f;
             int mashCount = 0;
 
@@ -2196,8 +2207,25 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 clashTime += dt;
 
                 // Boss presses down aggressively with escalating tension each second & each round!
-                float bossPressure = basePressure + Mathf.Min(0.09f, clashTime * (0.012f + roundsWon * 0.002f));
+                float bossPressure = basePressure + Mathf.Min(0.10f, clashTime * (0.013f + roundsWon * 0.0025f));
                 progress -= bossPressure * dt;
+
+                // Periodic furious downward boss surge in Rounds 2 & 3 to test mash stamina!
+                if (roundsWon >= 1)
+                {
+                    bossSurgeTimer -= dt;
+                    if (bossSurgeTimer <= 0f)
+                    {
+                        bossSurgeTimer = Mathf.Lerp(1.65f, 1.35f, roundFactor);
+                        progress -= 0.042f + roundsWon * 0.008f;
+                        _squashScale = new Vector2(0.86f, 1.22f);
+                        JuiceManager.Shake(0.36f);
+                        if (_clashUI != null)
+                            _clashUI.PulseLetterbox(22f, roundsWon % 2 == 0 ? -2.1f : 2.1f);
+                        JuiceManager.SpawnHitRing(clashPlayerPos + Vector3.up * 1.05f, new Color(1f, 0.16f, 0.34f, 0.92f), 0.35f, 3.2f, 0.22f);
+                        AudioManager.Play("sfx_hurt", 0.55f, 0.65f);
+                    }
+                }
 
                 // Detect ANY attack / jump / mouse click / action button mash!
                 var inp = InputManager.Instance;
@@ -2391,7 +2419,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             }
         }
 
-        // === STAGE 5: MULTI-STAGE CLASH VICTORY SHATTER FINISHER ===
+        // === STAGE 5: BIG CATACLYSMIC SUPERNOVA EXPLOSION CUTSCENE ===
+        _hitPoints = 0;
         if (_clashUI != null)
         {
             _clashUI.SetProgress(1f, true);
@@ -2402,57 +2431,288 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             _clashUI.SetSpeedLines(1.0f, new Color(0.22f, 0.98f, 1f, 1f));
         }
 
-        _hitPoints = 0;
-        if (cam != null) cam.SetCinematicFocus(transform.position, 3.45f);
-        JuiceManager.SlowMo(0.15f, 0.58f);
-        JuiceManager.ZoomPunch(-0.72f);
+        // BEAT 1: 3 Chained Slow-Mo Shatter Slashes across MyDoom!
+        Vector3 nukeOrigin = new Vector3(arenaMidX, floorY + 3.2f, 0f);
+        if (cam != null) cam.SetCinematicFocus(nukeOrigin, 3.45f);
+        JuiceManager.SlowMo(0.15f, 0.52f);
+        JuiceManager.ZoomPunch(-0.75f);
 
-        // 3 rapid chained shatter strikes across the defeated boss silhouette!
         float[] strikeAngles = { -36f, 42f, 4f };
-        Vector3[] strikeOffsets = { new Vector3(-0.35f, -0.2f, 0f), new Vector3(0.35f, 0.25f, 0f), Vector3.zero };
+        Vector3[] strikeOffsets = { new Vector3(-0.38f, -0.22f, 0f), new Vector3(0.38f, 0.25f, 0f), Vector3.zero };
         for (int s = 0; s < 3; s++)
         {
             Vector3 strikePos = transform.position + strikeOffsets[s];
-            HitFlashHelper.TriggerWhiteFlash(this, bodyRenderer, 0.08f);
+            HitFlashHelper.TriggerWhiteFlash(this, bodyRenderer, 0.09f);
             JuiceManager.Shake(0.75f + s * 0.14f);
             if (_clashUI != null)
                 _clashUI.PulseLetterbox(32f, s % 2 == 0 ? -2.8f : 2.8f);
-            JuiceManager.TriggerImpactFlash(s == 2 ? new Color(0.75f, 1f, 1f, 0.58f) : new Color(0.30f, 1f, 0.96f, 0.36f), s == 2 ? 0.22f : 0.10f);
-            JuiceManager.SpawnHitSlashCross(strikePos, strikeAngles[s], new Color(0.32f, 1f, 0.96f, 1f), 2.0f + s * 0.35f);
+            JuiceManager.TriggerImpactFlash(s == 2 ? new Color(0.75f, 1f, 1f, 0.58f) : new Color(0.30f, 1f, 0.96f, 0.36f), s == 2 ? 0.20f : 0.10f);
+            JuiceManager.SpawnHitSlashCross(strikePos, strikeAngles[s], new Color(0.32f, 1f, 0.96f, 1f), 2.1f + s * 0.4f);
             JuiceManager.SpawnHitRing(strikePos, s == 2 ? Color.white : new Color(0.25f, 1f, 0.95f, 1f), 0.45f, 4.8f + s * 1.2f, 0.36f);
-            JuiceManager.SpawnDirectionalDebris(strikePos, s % 2 == 0 ? 1f : -1f, s == 2 ? new Color(0.25f, 0.98f, 1f, 1f) : new Color(1f, 0.2f, 0.42f, 1f), 9);
+            JuiceManager.SpawnDirectionalDebris(strikePos, s % 2 == 0 ? 1f : -1f, s == 2 ? new Color(0.25f, 0.98f, 1f, 1f) : new Color(1f, 0.2f, 0.42f, 1f), 10);
             AudioManager.PlayParry();
             AudioManager.Play("sfx_explosion", 0.85f + s * 0.1f, 0.72f + s * 0.16f);
 
             float wait = 0f;
-            while (wait < 0.12f)
+            while (wait < 0.13f)
             {
                 wait += Time.unscaledDeltaTime;
-                transform.position += new Vector3(UnityEngine.Random.Range(-0.08f, 0.08f), 0f, 0f);
+                transform.position = Vector3.Lerp(transform.position, nukeOrigin, 10f * Time.unscaledDeltaTime)
+                    + new Vector3(UnityEngine.Random.Range(-0.10f, 0.10f), UnityEngine.Random.Range(-0.06f, 0.06f), 0f);
                 yield return null;
             }
         }
 
-        // Sweep letterbox smoothly wide open & pull camera back as shattered boss rockets skyward and dissolves!
-        if (cam != null) cam.SetCinematicFocus(clashPlayerPos + Vector3.up * 2.2f, 5.8f);
+        // Hide clash gauge so the entire viewport is pure unobstructed explosion cinema!
+        if (_clashUI != null)
+        {
+            _clashUI.SetClashGaugeVisible(false);
+            _clashUI.SetLetterboxMotion(baseHeightPx: 158f, breathAmpPx: 8f, breathFreq: 20f, continuousTiltAmpDeg: 1.8f);
+            _clashUI.SetSpeedLines(0.95f, Color.white);
+        }
+
+        // BEAT 2: Critical Core Meltdown — 6 destabilization light fissures + swelling & imploding Singularity Orb!
+        transform.position = nukeOrigin;
+        var fissureRays = new List<Transform>();
+        var fissureSrs = new List<SpriteRenderer>();
+        for (int i = 0; i < 6; i++)
+        {
+            var rayGo = new GameObject($"MeltdownFissure_{i}");
+            _cutsceneTempObjects.Add(rayGo);
+            rayGo.transform.position = nukeOrigin;
+            rayGo.transform.rotation = Quaternion.Euler(0f, 0f, i * 30f + UnityEngine.Random.Range(-8f, 8f));
+            rayGo.transform.localScale = new Vector3(0.06f, 0.4f, 1f);
+            var rsr = rayGo.AddComponent<SpriteRenderer>();
+            rsr.sprite = GetPixelSprite();
+            rsr.color = i % 2 == 0 ? new Color(0.42f, 1f, 1f, 0.92f) : new Color(1f, 0.96f, 0.72f, 0.92f);
+            rsr.sortingOrder = 29;
+            fissureRays.Add(rayGo.transform);
+            fissureSrs.Add(rsr);
+        }
+
+        var coreOrbGo = new GameObject("SupernovaSingularityCore");
+        _cutsceneTempObjects.Add(coreOrbGo);
+        coreOrbGo.transform.position = nukeOrigin;
+        coreOrbGo.transform.localScale = Vector3.one * 0.25f;
+        var coreOrbSr = coreOrbGo.AddComponent<SpriteRenderer>();
+        coreOrbSr.sprite = GetExplosionDiscSprite();
+        coreOrbSr.color = Color.white;
+        coreOrbSr.sortingOrder = 30;
+
+        AudioManager.Play("sfx_powerup", 1.0f, 1.35f);
+        float meltdownT = 0f;
+        const float meltdownDur = 0.86f;
+        float popTimer = 0f;
+        while (meltdownT < meltdownDur)
+        {
+            meltdownT += Time.unscaledDeltaTime;
+            float mk = Mathf.Clamp01(meltdownT / meltdownDur);
+
+            // Boss shivers uncontrollably & flashes incandescent white as energy builds
+            float shakeMag = Mathf.Lerp(0.08f, 0.26f, mk);
+            transform.position = nukeOrigin + new Vector3(UnityEngine.Random.Range(-shakeMag, shakeMag), UnityEngine.Random.Range(-shakeMag, shakeMag), 0f);
+            if (bodyRenderer != null)
+                bodyRenderer.color = (Mathf.FloorToInt(meltdownT * 28f) % 2 == 0) ? Color.white : new Color(0.35f, 1f, 1f, 1f);
+
+            // Pull camera slightly wider to frame the full supernova!
+            if (cam != null)
+                cam.SetCinematicFocus(nukeOrigin, Mathf.Lerp(3.55f, 4.75f, mk));
+
+            // Fissure rays shoot rapidly outward across the whole arena!
+            for (int i = 0; i < fissureRays.Count; i++)
+            {
+                if (fissureRays[i] == null) continue;
+                float rayLen = Mathf.Lerp(0.5f, 22f, mk * mk);
+                float rayW = Mathf.Lerp(0.05f, 0.42f, mk);
+                fissureRays[i].localScale = new Vector3(rayW, rayLen, 1f);
+                fissureRays[i].Rotate(0f, 0f, (i % 2 == 0 ? 1f : -1f) * 35f * Time.unscaledDeltaTime);
+            }
+
+            // Singularity core swells wildly then IMPLODES right before zero-hour!
+            if (coreOrbGo != null)
+            {
+                float orbScale = mk < 0.80f
+                    ? Mathf.Lerp(0.25f, 3.8f, mk / 0.80f)
+                    : Mathf.Lerp(3.8f, 0.18f, (mk - 0.80f) / 0.20f);
+                coreOrbGo.transform.localScale = Vector3.one * orbScale;
+            }
+
+            popTimer -= Time.unscaledDeltaTime;
+            if (popTimer <= 0f)
+            {
+                popTimer = Mathf.Lerp(0.14f, 0.06f, mk);
+                Vector3 popPos = nukeOrigin + (Vector3)(UnityEngine.Random.insideUnitCircle * 1.4f);
+                JuiceManager.Shake(Mathf.Lerp(0.24f, 0.56f, mk));
+                JuiceManager.SpawnHitRing(popPos, mk > 0.5f ? Color.white : new Color(1f, 0.28f, 0.45f, 1f), 0.2f, 2.2f, 0.18f);
+                JuiceManager.SpawnImpactSparks(popPos, new Color(0.45f, 1f, 1f, 1f), 0f);
+                AudioManager.Play("sfx_explosion", 0.55f, Mathf.Lerp(0.75f, 1.45f, mk));
+            }
+            yield return null;
+        }
+
+        // Tiny dead-still 0.08s silence pinch right before the cataclysmic detonation!
+        float pinchWait = 0f;
+        while (pinchWait < 0.08f)
+        {
+            pinchWait += Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        // BEAT 3: CATACLYSMIC SUPERNOVA DETONATION!
+        if (bodyRenderer != null) bodyRenderer.enabled = false;
+        for (int i = 0; i < fissureRays.Count; i++)
+        {
+            if (fissureRays[i] != null) Destroy(fissureRays[i].gameObject);
+        }
+        if (coreOrbGo != null) Destroy(coreOrbGo);
+
+        if (cam != null) cam.SetCinematicFocus(new Vector3(arenaMidX, floorY + 2.8f, 0f), 6.85f);
+        if (_clashUI != null)
+        {
+            // Letterbox blasts recoil-open from the shockwave!
+            _clashUI.PulseLetterbox(-68f, 3.8f);
+            _clashUI.SetLetterboxMotion(baseHeightPx: 92f, breathAmpPx: 14f, breathFreq: 14f, continuousTiltAmpDeg: 1.4f);
+            _clashUI.SetSpeedLines(1.0f, new Color(1f, 0.94f, 0.65f, 1f));
+        }
+
+        JuiceManager.Shake(1.40f);
+        JuiceManager.ZoomPunch(-1.05f);
+        JuiceManager.TriggerImpactFlash(new Color(1f, 0.98f, 0.92f, 0.90f), 0.36f);
+        AudioManager.Play("sfx_explosion", 1.0f, 0.48f);
+        AudioManager.Play("sfx_explosion", 1.0f, 0.76f);
+        AudioManager.PlayParry();
+
+        // 3 colossal staggered concentric shockwaves + massive debris eruption!
+        JuiceManager.SpawnHitRing(nukeOrigin, Color.white, 0.8f, 16.5f, 0.68f);
+        JuiceManager.SpawnHitRing(nukeOrigin, new Color(0.28f, 0.98f, 1f, 1f), 0.6f, 13.0f, 0.56f);
+        JuiceManager.SpawnHitRing(nukeOrigin, new Color(1f, 0.42f, 0.22f, 1f), 0.5f, 10.5f, 0.48f);
+        JuiceManager.SpawnDirectionalDebris(nukeOrigin, 1f, new Color(1f, 0.48f, 0.18f, 1f), 16);
+        JuiceManager.SpawnDirectionalDebris(nukeOrigin, -1f, new Color(0.25f, 0.98f, 1f, 1f), 16);
+        JuiceManager.SpawnDirectionalDebris(nukeOrigin, 1f, new Color(1f, 0.18f, 0.42f, 1f), 14);
+
+        // Multi-Layer Giant Animated Fireball / Plasma / Crimson Supernova Dome!
+        var outerDomeGo = new GameObject("SupernovaOuterDome");
+        _cutsceneTempObjects.Add(outerDomeGo);
+        outerDomeGo.transform.position = nukeOrigin;
+        var outerDomeSr = outerDomeGo.AddComponent<SpriteRenderer>();
+        outerDomeSr.sprite = GetExplosionDiscSprite();
+        outerDomeSr.color = new Color(1f, 0.24f, 0.28f, 0.90f);
+        outerDomeSr.sortingOrder = 28;
+
+        var midDomeGo = new GameObject("SupernovaMidDome");
+        _cutsceneTempObjects.Add(midDomeGo);
+        midDomeGo.transform.position = nukeOrigin;
+        var midDomeSr = midDomeGo.AddComponent<SpriteRenderer>();
+        midDomeSr.sprite = GetExplosionDiscSprite();
+        midDomeSr.color = new Color(1f, 0.82f, 0.25f, 0.94f);
+        midDomeSr.sortingOrder = 29;
+
+        var innerDomeGo = new GameObject("SupernovaInnerCore");
+        _cutsceneTempObjects.Add(innerDomeGo);
+        innerDomeGo.transform.position = nukeOrigin;
+        var innerDomeSr = innerDomeGo.AddComponent<SpriteRenderer>();
+        innerDomeSr.sprite = GetExplosionDiscSprite();
+        innerDomeSr.color = Color.white;
+        innerDomeSr.sortingOrder = 30;
+
+        // 8 giant spinning blast rays radiating across the viewport!
+        var blastRays = new List<Transform>();
+        var blastRaySrs = new List<SpriteRenderer>();
+        for (int i = 0; i < 8; i++)
+        {
+            var brGo = new GameObject($"SupernovaBlastRay_{i}");
+            _cutsceneTempObjects.Add(brGo);
+            brGo.transform.position = nukeOrigin;
+            brGo.transform.rotation = Quaternion.Euler(0f, 0f, i * 22.5f);
+            var brSr = brGo.AddComponent<SpriteRenderer>();
+            brSr.sprite = GetPixelSprite();
+            brSr.color = i % 2 == 0 ? new Color(1f, 0.96f, 0.80f, 0.88f) : new Color(0.32f, 1f, 1f, 0.82f);
+            brSr.sortingOrder = 29;
+            blastRays.Add(brGo.transform);
+            blastRaySrs.Add(brSr);
+        }
+
+        float nukeElapsed = 0f;
+        const float nukeDuration = 1.38f;
+        float secondaryBlastTimer = 0.14f;
+        int secondaryBlastCount = 0;
+        while (nukeElapsed < nukeDuration)
+        {
+            nukeElapsed += Time.unscaledDeltaTime;
+            float nk = Mathf.Clamp01(nukeElapsed / nukeDuration);
+            float easeOut = 1f - Mathf.Pow(1f - nk, 3f);
+
+            // Expand domes massively then smoothly evaporate into bright cyan/amber glow!
+            float fade = nk < 0.35f ? 1f : Mathf.Clamp01(1f - (nk - 0.35f) / 0.65f);
+            if (outerDomeGo != null)
+            {
+                outerDomeGo.transform.localScale = Vector3.one * Mathf.Lerp(1.5f, 19.5f, easeOut);
+                outerDomeSr.color = new Color(1f, Mathf.Lerp(0.24f, 0.12f, nk), 0.28f, fade * 0.85f);
+            }
+            if (midDomeGo != null)
+            {
+                midDomeGo.transform.localScale = Vector3.one * Mathf.Lerp(1.2f, 14.5f, easeOut);
+                midDomeSr.color = Color.Lerp(new Color(1f, 0.86f, 0.32f, fade * 0.95f), new Color(0.28f, 0.98f, 1f, fade * 0.92f), nk);
+            }
+            if (innerDomeGo != null)
+            {
+                innerDomeGo.transform.localScale = Vector3.one * Mathf.Lerp(0.9f, 10.0f, easeOut);
+                innerDomeSr.color = new Color(1f, 1f, 1f, Mathf.Pow(fade, 1.35f));
+            }
+
+            for (int i = 0; i < blastRays.Count; i++)
+            {
+                if (blastRays[i] == null) continue;
+                float rLen = Mathf.Lerp(4f, 28f, easeOut);
+                float rWid = Mathf.Lerp(1.35f, 0.04f, nk);
+                blastRays[i].localScale = new Vector3(rWid, rLen, 1f);
+                blastRays[i].Rotate(0f, 0f, 28f * Time.unscaledDeltaTime);
+                Color rc = blastRaySrs[i].color;
+                rc.a = fade * 0.82f;
+                blastRaySrs[i].color = rc;
+            }
+
+            // 6 staggered chain-reaction secondary fireball bursts erupting across the blast zone!
+            secondaryBlastTimer -= Time.unscaledDeltaTime;
+            if (secondaryBlastTimer <= 0f && secondaryBlastCount < 6)
+            {
+                secondaryBlastTimer = 0.14f;
+                secondaryBlastCount++;
+                Vector3 secPos = nukeOrigin + new Vector3(UnityEngine.Random.Range(-4.2f, 4.2f), UnityEngine.Random.Range(-1.8f, 3.2f), 0f);
+                Color secCol = secondaryBlastCount % 2 == 0
+                    ? new Color(0.28f, 0.98f, 1f, 1f)
+                    : new Color(1f, 0.52f, 0.18f, 1f);
+                JuiceManager.Shake(Mathf.Lerp(0.75f, 0.28f, secondaryBlastCount / 6f));
+                JuiceManager.SpawnHitRing(secPos, secCol, 0.45f, UnityEngine.Random.Range(4.8f, 7.8f), 0.42f);
+                JuiceManager.SpawnHitSlashCross(secPos, UnityEngine.Random.Range(-50f, 50f), Color.white, 1.65f);
+                JuiceManager.SpawnDirectionalDebris(secPos, secondaryBlastCount % 2 == 0 ? 1f : -1f, secCol, 6);
+                AudioManager.Play("sfx_explosion", Mathf.Lerp(0.92f, 0.55f, secondaryBlastCount / 6f), UnityEngine.Random.Range(0.55f, 0.95f));
+                if (_clashUI != null)
+                    _clashUI.PulseLetterbox(18f, secondaryBlastCount % 2 == 0 ? 1.8f : -1.8f);
+            }
+            yield return null;
+        }
+
+        // BEAT 4: Heroic Aftermath Hold — letterbox sweeps open & camera frames the victorious courier!
+        if (cam != null) cam.SetCinematicFocus(clashPlayerPos + Vector3.up * 1.15f, 4.75f);
+        if (playerAnim != null) playerAnim.SetCutsceneOverride("Idle", 1f);
         if (_clashUI != null)
         {
             _clashUI.SetLetterboxMotion(0f, 0f, 2f, 0f);
             _clashUI.SetSpeedLines(0f);
         }
 
-        float blastT = 0f;
-        float blastGhostTimer = 0f;
-        Vector3 blastStart = transform.position;
-        while (blastT < 0.55f)
+        float aftermathT = 0f;
+        float emberFloatTimer = 0f;
+        while (aftermathT < 0.65f)
         {
-            blastT += Time.unscaledDeltaTime;
-            transform.position = blastStart + Vector3.up * (blastT * 7.8f);
-            blastGhostTimer -= Time.unscaledDeltaTime;
-            if (blastGhostTimer <= 0f && bodyRenderer != null)
+            aftermathT += Time.unscaledDeltaTime;
+            emberFloatTimer -= Time.unscaledDeltaTime;
+            if (emberFloatTimer <= 0f)
             {
-                blastGhostTimer = 0.045f;
-                SpriteAfterimageGhost.Spawn(bodyRenderer, new Color(0.28f, 0.98f, 1f, 0.65f), 0.24f, -1);
+                emberFloatTimer = 0.09f;
+                Vector3 driftPos = new Vector3(arenaMidX + UnityEngine.Random.Range(-5.5f, 5.5f), floorY + UnityEngine.Random.Range(0.5f, 4.5f), 0f);
+                JuiceManager.SpawnRisingEmber(driftPos, UnityEngine.Random.value < 0.5f ? new Color(0.28f, 0.98f, 1f, 0.9f) : new Color(1f, 0.55f, 0.22f, 0.9f));
             }
             yield return null;
         }
@@ -2749,6 +3009,31 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             _cachedRingSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 32f);
         }
         return _cachedRingSprite;
+    }
+
+    private static Sprite GetExplosionDiscSprite()
+    {
+        if (_cachedExplosionDiscSprite == null)
+        {
+            const int size = 64;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            float half = (size - 1) * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    float a = r >= 1f ? 0f : Mathf.Pow(1f - r, 0.45f);
+                    tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+                }
+            }
+            tex.Apply();
+            _cachedExplosionDiscSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 32f);
+        }
+        return _cachedExplosionDiscSprite;
     }
 
     private static Sprite GetSlashArcSprite()
