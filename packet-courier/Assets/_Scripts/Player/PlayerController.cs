@@ -130,6 +130,11 @@ public class PlayerController : MonoBehaviour
     {
         if (isFrozen)
         {
+            if (Boss_Grounded.IsCutsceneActive)
+            {
+                if (_rb != null) _rb.linearVelocity = Vector2.zero;
+                return;
+            }
             bool anyModalOpen = DialogUI.IsOpen || 
                                 ShopUI.IsShopOpen || 
                                 OverclockUI.IsOverclockOpen || 

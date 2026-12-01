@@ -1,0 +1,577 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+
+/// <summary>
+/// Bottom-erupting arena floor spike using MyDoomBossP1_Projectiles1 (4 frames).
+/// Displays a pulsing crimson ground telegraph, erupts upward through all 4 frames,
+/// deals contact damage while extended, and retracts cleanly into the floor.
+/// </summary>
+public class BossFloorSpike : MonoBehaviour
+{
+    public static readonly List<BossFloorSpike> ActiveSpikes = new List<BossFloorSpike>();
+
+    private Sprite[] _frames;
+    private float _damage;
+    private float _telegraphDuration;
+    private float _activeDuration;
+    private float _timer;
+    private int _stage; // 0 = telegraph, 1 = erupting/active, 2 = retracting
+    private bool _hitPlayer;
+    private float _floorY;
+
+    private SpriteRenderer _spikeSr;
+    private SpriteRenderer _warnSr;
+    private BoxCollider2D _col;
+
+    private static Sprite _pixelSprite;
+    private static Sprite GetPixelSprite()
+    {
+        if (_pixelSprite != null) return _pixelSprite;
+        var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+        tex.SetPixels(new[] { Color.white, Color.white, Color.white, Color.white });
+        tex.Apply();
+        _pixelSprite = Sprite.Create(tex, new Rect(0, 0, 2, 2), new Vector2(0.5f, 0.5f), 2f);
+        return _pixelSprite;
+    }
+
+    public static void ClearAll()
+    {
+        for (int i = ActiveSpikes.Count - 1; i >= 0; i--)
+        {
+            if (ActiveSpikes[i] != null) Destroy(ActiveSpikes[i].gameObject);
+        }
+        ActiveSpikes.Clear();
+    }
+
+    public static BossFloorSpike Spawn(float x, float floorY, Sprite[] frames, float damage = 20f, float telegraphDuration = 0.55f, float activeDuration = 0.42f)
+    {
+        var go = new GameObject("BossFloorSpike");
+        go.transform.position = new Vector3(x, floorY, 0f);
+        var spike = go.AddComponent<BossFloorSpike>();
+        spike.Initialize(floorY, frames, damage, telegraphDuration, activeDuration);
+        return spike;
+    }
+
+    private void OnEnable()
+    {
+        if (!ActiveSpikes.Contains(this)) ActiveSpikes.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        ActiveSpikes.Remove(this);
+    }
+
+    private void Initialize(float floorY, Sprite[] frames, float damage, float telegraphDuration, float activeDuration)
+    {
+        _floorY = floorY;
+        _frames = frames;
+        _damage = damage;
+        _telegraphDuration = Mathf.Max(0.25f, telegraphDuration);
+        _activeDuration = Mathf.Max(0.22f, activeDuration);
+        _timer = _telegraphDuration;
+        _stage = 0;
+
+        // Ground warning strip + vertical faint warning beam
+        var warnGo = new GameObject("SpikeWarning");
+        warnGo.transform.SetParent(transform, false);
+        warnGo.transform.localPosition = new Vector3(0f, 0.10f, 0f);
+        warnGo.transform.localScale = new Vector3(1.15f, 0.22f, 1f);
+        _warnSr = warnGo.AddComponent<SpriteRenderer>();
+        _warnSr.sprite = GetPixelSprite();
+        _warnSr.color = new Color(1f, 0.16f, 0.25f, 0.72f);
+        _warnSr.sortingOrder = 13;
+
+        // Spike sprite renderer (hidden until eruption)
+        var spGo = new GameObject("SpikeVisual");
+        spGo.transform.SetParent(transform, false);
+        spGo.transform.localScale = new Vector3(2.55f, 2.55f, 1f);
+        _spikeSr = spGo.AddComponent<SpriteRenderer>();
+        if (_frames != null && _frames.Length > 0) _spikeSr.sprite = _frames[0];
+        else _spikeSr.sprite = GetPixelSprite();
+        _spikeSr.color = Color.white;
+        _spikeSr.sortingOrder = 15;
+        _spikeSr.enabled = false;
+
+        // Trigger hurtbox (only active during eruption)
+        _col = gameObject.AddComponent<BoxCollider2D>();
+        _col.isTrigger = true;
+        _col.size = new Vector2(0.75f, 2.05f);
+        _col.offset = new Vector2(0f, 1.02f);
+        _col.enabled = false;
+    }
+
+    private void Update()
+    {
+        _timer -= Time.deltaTime;
+
+        if (_stage == 0) // Warning telegraph on arena floor
+        {
+            if (_warnSr != null)
+            {
+                float p = 1f - Mathf.Clamp01(_timer / _telegraphDuration);
+                float pulse = 0.55f + 0.45f * Mathf.Sin(Time.time * 28f);
+                _warnSr.color = Color.Lerp(new Color(1f, 0.25f, 0.25f, 0.55f), new Color(1f, 0.92f, 0.35f, 0.95f), p * pulse);
+                _warnSr.transform.localScale = new Vector3(Mathf.Lerp(1.25f, 0.85f, p), Mathf.Lerp(0.16f, 0.32f, p), 1f);
+            }
+            if (_timer <= 0f)
+            {
+                EnterEruption();
+            }
+        }
+        else if (_stage == 1) // Erupting upward through frames 0 -> 1 -> 2 -> 3
+        {
+            float p = 1f - Mathf.Clamp01(_timer / _activeDuration);
+            UpdateSpikeVisual(p, retracting: false);
+
+            if (_timer <= 0f)
+            {
+                _stage = 2;
+                _timer = 0.18f;
+                if (_col != null) _col.enabled = false;
+            }
+        }
+        else // Retracting cleanly back underground
+        {
+            float p = 1f - Mathf.Clamp01(_timer / 0.18f);
+            UpdateSpikeVisual(1f - p, retracting: true);
+            if (_timer <= 0f)
+            {
+                Destroy(gameObject);
+            }
+        }
+    }
+
+    private void EnterEruption()
+    {
+        _stage = 1;
+        _timer = _activeDuration;
+        if (_warnSr != null) _warnSr.enabled = false;
+        if (_spikeSr != null) _spikeSr.enabled = true;
+        if (_col != null) _col.enabled = true;
+
+        JuiceManager.Shake(0.16f);
+        JuiceManager.SpawnDustPuff(new Vector3(transform.position.x, _floorY + 0.42f, 0f));
+        JuiceManager.SpawnImpactSparks(new Vector3(transform.position.x, _floorY + 0.25f, 0f), new Color(1f, 0.22f, 0.35f, 1f), 0f);
+        AudioManager.Play("sfx_land", 0.65f, Random.Range(1.25f, 1.48f));
+        UpdateSpikeVisual(0f, retracting: false);
+    }
+
+    private void UpdateSpikeVisual(float progress, bool retracting)
+    {
+        if (_spikeSr == null) return;
+        float clamped = Mathf.Clamp01(progress);
+
+        if (_frames != null && _frames.Length > 0)
+        {
+            int idx = Mathf.Clamp(Mathf.FloorToInt(clamped * _frames.Length), 0, _frames.Length - 1);
+            if (_frames[idx] != null) _spikeSr.sprite = _frames[idx];
+            float yScale = retracting ? Mathf.Lerp(0.4f, 2.55f, clamped) : Mathf.Lerp(1.65f, 2.75f, Mathf.Min(1f, clamped * 1.8f));
+            _spikeSr.transform.localScale = new Vector3(2.45f, yScale, 1f);
+            float bottomOffset = _spikeSr.sprite != null ? -_spikeSr.sprite.bounds.min.y * yScale : 0.7f;
+            _spikeSr.transform.localPosition = new Vector3(0f, Mathf.Max(0f, bottomOffset), 0f);
+        }
+        else
+        {
+            float h = Mathf.Lerp(0.3f, 2.1f, clamped);
+            _spikeSr.transform.localScale = new Vector3(0.65f, h, 1f);
+            _spikeSr.transform.localPosition = new Vector3(0f, h * 0.5f, 0f);
+        }
+    }
+
+    private void OnTriggerEnter2D(Collider2D other) { TryDamagePlayer(other); }
+    private void OnTriggerStay2D(Collider2D other) { TryDamagePlayer(other); }
+
+    private void TryDamagePlayer(Collider2D other)
+    {
+        if (_hitPlayer || _stage != 1 || other == null || SafeZone.IsPlayerSafe) return;
+        var ph = other.GetComponentInParent<PlayerHealth>();
+        if (ph == null || ph.isDead) return;
+
+        var combat = ph.GetComponent<PlayerCombat>();
+        if (combat != null && combat.IsParrying)
+        {
+            _hitPlayer = true;
+            combat.OnParrySuccess(_damage, PlayerHealth.DamageType.TTLDamage);
+            if (_col != null) _col.enabled = false;
+            return;
+        }
+
+        if (!ph.IsInvulnerable)
+        {
+            _hitPlayer = true;
+            ph.TakeDamage(_damage, PlayerHealth.DamageType.TTLDamage);
+            var pc = ph.GetComponent<PlayerController>();
+            if (pc != null)
+            {
+                float pushDir = Mathf.Sign(ph.transform.position.x - transform.position.x);
+                if (pushDir == 0f) pushDir = -1f;
+                pc.Knockback(new Vector2(pushDir, 0.45f));
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Homing crimson plasma missile launched during MyDoom Boss Phase 1/2 Homing Barrage
+/// using MyDoomBossP1_Projectiles2. Steers smoothly with capped turn rate and can be dodged,
+/// Nano-Parried, or sliced out of mid-air!
+/// </summary>
+public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
+{
+    public static readonly List<BossHomingMissile> ActiveMissiles = new List<BossHomingMissile>();
+
+    private Vector2 _velocity;
+    private float _speed = 7.4f;
+    private float _turnRateDeg = 165f;
+    private float _damage = 16f;
+    private float _lifetime = 4.2f;
+    private float _homingDelay = 0.30f;
+    private float _sparkTimer;
+    private bool _dead;
+    private Transform _target;
+    private SpriteRenderer _sr;
+
+    private static Material _cachedTrailMat;
+    private static Material GetTrailMaterial()
+    {
+        if (_cachedTrailMat != null) return _cachedTrailMat;
+        var sh = Shader.Find("Sprites/Default");
+        if (sh != null) _cachedTrailMat = new Material(sh) { name = "BossHomingTrailMat" };
+        return _cachedTrailMat;
+    }
+
+    public Transform HitTransform => transform;
+    public bool IsDead => _dead;
+
+    public static void ClearAll()
+    {
+        for (int i = ActiveMissiles.Count - 1; i >= 0; i--)
+        {
+            if (ActiveMissiles[i] != null) Destroy(ActiveMissiles[i].gameObject);
+        }
+        ActiveMissiles.Clear();
+    }
+
+    public static BossHomingMissile Spawn(Vector2 origin, Vector2 initialDir, Sprite sprite, float speed, float turnRateDeg, float damage)
+    {
+        var go = new GameObject("BossHomingMissile");
+        go.transform.position = origin;
+        var m = go.AddComponent<BossHomingMissile>();
+        m.Initialize(initialDir, sprite, speed, turnRateDeg, damage);
+        return m;
+    }
+
+    private void OnEnable()
+    {
+        if (!ActiveMissiles.Contains(this)) ActiveMissiles.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        ActiveMissiles.Remove(this);
+    }
+
+    private void Initialize(Vector2 initialDir, Sprite sprite, float speed, float turnRateDeg, float damage)
+    {
+        _speed = Mathf.Max(3f, speed);
+        _turnRateDeg = Mathf.Max(45f, turnRateDeg);
+        _damage = damage;
+        Vector2 dir = initialDir.sqrMagnitude > 0.01f ? initialDir.normalized : Vector2.left;
+        _velocity = dir * _speed;
+
+        _sr = gameObject.AddComponent<SpriteRenderer>();
+        _sr.sprite = sprite;
+        _sr.color = Color.white;
+        _sr.sortingOrder = 16;
+        transform.localScale = new Vector3(0.95f, 0.95f, 1f);
+
+        var col = gameObject.AddComponent<CircleCollider2D>();
+        col.isTrigger = true;
+        col.radius = 0.34f;
+
+        var rb = gameObject.AddComponent<Rigidbody2D>();
+        rb.bodyType = RigidbodyType2D.Kinematic;
+        rb.gravityScale = 0f;
+
+        var tr = gameObject.AddComponent<TrailRenderer>();
+        tr.time = 0.18f;
+        tr.startWidth = 0.28f;
+        tr.endWidth = 0.02f;
+        tr.sortingOrder = 15;
+        var mat = GetTrailMaterial();
+        if (mat != null) tr.sharedMaterial = mat;
+        tr.startColor = new Color(1f, 0.22f, 0.38f, 0.92f);
+        tr.endColor = new Color(1f, 0.1f, 0.2f, 0f);
+
+        AlignToVelocity();
+    }
+
+    private void Update()
+    {
+        if (_dead) return;
+        float dt = Time.deltaTime;
+        _lifetime -= dt;
+        if (_lifetime <= 0f)
+        {
+            Explode(false);
+            return;
+        }
+
+        if (_target == null && PlayerHealth.Instance != null)
+            _target = PlayerHealth.Instance.transform;
+
+        if (_homingDelay > 0f)
+        {
+            _homingDelay -= dt;
+        }
+        else if (_target != null && !SafeZone.IsPlayerSafe)
+        {
+            Vector2 toPlayer = ((Vector2)_target.position + Vector2.up * 0.45f) - (Vector2)transform.position;
+            if (toPlayer.sqrMagnitude > 0.04f)
+            {
+                float curAngle = Mathf.Atan2(_velocity.y, _velocity.x) * Mathf.Rad2Deg;
+                float wantAngle = Mathf.Atan2(toPlayer.y, toPlayer.x) * Mathf.Rad2Deg;
+                float nextAngle = Mathf.MoveTowardsAngle(curAngle, wantAngle, _turnRateDeg * dt);
+                float rad = nextAngle * Mathf.Deg2Rad;
+                _velocity = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * _speed;
+            }
+        }
+
+        transform.position += (Vector3)(_velocity * dt);
+        AlignToVelocity();
+
+        _sparkTimer -= dt;
+        if (_sparkTimer <= 0f)
+        {
+            _sparkTimer = 0.10f;
+            JuiceManager.SpawnRisingEmber(transform.position, new Color(1f, 0.24f, 0.38f, 0.85f));
+        }
+    }
+
+    private void AlignToVelocity()
+    {
+        if (_velocity.sqrMagnitude < 0.001f) return;
+        float angle = Mathf.Atan2(_velocity.y, _velocity.x) * Mathf.Rad2Deg;
+        transform.rotation = Quaternion.Euler(0f, 0f, angle);
+    }
+
+    public void TakeHit(int damage)
+    {
+        if (_dead || damage <= 0) return;
+        // Player can slash homing missiles out of the sky!
+        JuiceManager.SpawnHitRing(transform.position, new Color(0.35f, 0.98f, 1f, 0.9f), 0.2f, 1.35f, 0.16f);
+        Explode(slicedByPlayer: true);
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (_dead || other == null) return;
+        if (other.GetComponentInParent<Boss_Grounded>() != null) return;
+        if (other.GetComponentInParent<BossHomingMissile>() != null) return;
+        if (other.GetComponentInParent<BossFloorSpike>() != null) return;
+
+        var ph = other.GetComponentInParent<PlayerHealth>();
+        if (ph != null && !ph.isDead && !SafeZone.IsPlayerSafe)
+        {
+            var combat = ph.GetComponent<PlayerCombat>();
+            if (combat != null && combat.IsParrying)
+            {
+                combat.OnParrySuccess(_damage, PlayerHealth.DamageType.TTLDamage);
+                Explode(slicedByPlayer: true);
+                return;
+            }
+            if (!ph.IsInvulnerable)
+            {
+                ph.TakeDamage(_damage, PlayerHealth.DamageType.TTLDamage);
+                var pc = ph.GetComponent<PlayerController>();
+                if (pc != null) pc.Knockback(new Vector2(Mathf.Sign(_velocity.x), 0.25f));
+            }
+            Explode(slicedByPlayer: false);
+            return;
+        }
+
+        if (!other.isTrigger && other.GetComponent<PlatformEffector2D>() == null)
+        {
+            Explode(slicedByPlayer: false);
+        }
+    }
+
+    private void Explode(bool slicedByPlayer)
+    {
+        if (_dead) return;
+        _dead = true;
+        Color col = slicedByPlayer ? new Color(0.28f, 0.98f, 1f, 1f) : new Color(1f, 0.22f, 0.35f, 1f);
+        JuiceManager.SpawnImpactSparks(transform.position, col, 0f);
+        JuiceManager.SpawnHitRing(transform.position, col, 0.18f, 1.15f, 0.15f);
+        AudioManager.Play("sfx_hurt", 0.55f, slicedByPlayer ? 1.45f : 0.85f);
+        Destroy(gameObject);
+    }
+}
+
+/// <summary>
+/// Tactical crisp Screen-Space Clash Overlay for MyDoom Phase 3 Final Sky-Dive Clash.
+/// Displays a live tug-of-war gauge (Cyan Courier vs Crimson MyDoom) and pulsing mash prompt.
+/// </summary>
+public class BossFinalClashUI : MonoBehaviour
+{
+    private Canvas _canvas;
+    private RectTransform _playerFillRt;
+    private RectTransform _dividerRt;
+    private Text _promptText;
+    private Text _subText;
+    private Image _barFrameImg;
+    private float _pulseFlash;
+    private float _barWidth = 760f;
+
+    public static BossFinalClashUI Create()
+    {
+        var go = new GameObject("BossFinalClashUI");
+        var ui = go.AddComponent<BossFinalClashUI>();
+        ui.Build();
+        return ui;
+    }
+
+    private void Build()
+    {
+        _canvas = gameObject.AddComponent<Canvas>();
+        _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        _canvas.sortingOrder = 600;
+
+        var scaler = gameObject.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+
+        Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+
+        // Top-bottom subtle letterbox bars for cinematic clash framing
+        CreateBar("LetterboxTop", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0f, -44f), new Vector2(0f, 88f), new Color(0.02f, 0.02f, 0.04f, 0.92f));
+        CreateBar("LetterboxBot", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0f, 44f), new Vector2(0f, 88f), new Color(0.02f, 0.02f, 0.04f, 0.92f));
+
+        // Main Tug-of-War Clash Bar Container (lower-center)
+        var holder = new GameObject("ClashGaugeHolder");
+        holder.transform.SetParent(transform, false);
+        var hrt = holder.AddComponent<RectTransform>();
+        hrt.anchorMin = new Vector2(0.5f, 0.17f);
+        hrt.anchorMax = new Vector2(0.5f, 0.17f);
+        hrt.anchoredPosition = Vector2.zero;
+        hrt.sizeDelta = new Vector2(_barWidth + 12f, 44f);
+        _barFrameImg = holder.AddComponent<Image>();
+        _barFrameImg.color = new Color(0.95f, 0.95f, 0.98f, 0.95f);
+
+        // Crimson Enemy Background Fill
+        var crimsonBg = new GameObject("EnemyPressureFill");
+        crimsonBg.transform.SetParent(holder.transform, false);
+        var crt = crimsonBg.AddComponent<RectTransform>();
+        crt.anchorMin = Vector2.zero;
+        crt.anchorMax = Vector2.one;
+        crt.offsetMin = new Vector2(5f, 5f);
+        crt.offsetMax = new Vector2(-5f, -5f);
+        var cImg = crimsonBg.AddComponent<Image>();
+        cImg.color = new Color(0.86f, 0.10f, 0.24f, 1f);
+
+        // Cyan Player Push Fill (anchored left)
+        var playerFill = new GameObject("PlayerPushFill");
+        playerFill.transform.SetParent(crimsonBg.transform, false);
+        _playerFillRt = playerFill.AddComponent<RectTransform>();
+        _playerFillRt.anchorMin = new Vector2(0f, 0f);
+        _playerFillRt.anchorMax = new Vector2(0f, 1f);
+        _playerFillRt.pivot = new Vector2(0f, 0.5f);
+        _playerFillRt.anchoredPosition = Vector2.zero;
+        _playerFillRt.sizeDelta = new Vector2(_barWidth * 0.38f, 0f);
+        var pImg = playerFill.AddComponent<Image>();
+        pImg.color = new Color(0.12f, 0.95f, 1f, 1f);
+
+        // White clash center divider spark
+        var div = new GameObject("ClashDivider");
+        div.transform.SetParent(crimsonBg.transform, false);
+        _dividerRt = div.AddComponent<RectTransform>();
+        _dividerRt.anchorMin = new Vector2(0f, 0.5f);
+        _dividerRt.anchorMax = new Vector2(0f, 0.5f);
+        _dividerRt.anchoredPosition = new Vector2(_barWidth * 0.38f, 0f);
+        _dividerRt.sizeDelta = new Vector2(10f, 52f);
+        var dImg = div.AddComponent<Image>();
+        dImg.color = Color.white;
+
+        // Big bold tactical mash headline
+        var promptGo = new GameObject("MashPrompt");
+        promptGo.transform.SetParent(holder.transform, false);
+        var prt = promptGo.AddComponent<RectTransform>();
+        prt.anchorMin = new Vector2(0.5f, 1f);
+        prt.anchorMax = new Vector2(0.5f, 1f);
+        prt.anchoredPosition = new Vector2(0f, 44f);
+        prt.sizeDelta = new Vector2(980f, 58f);
+        _promptText = promptGo.AddComponent<Text>();
+        _promptText.font = font;
+        _promptText.fontSize = 36;
+        _promptText.fontStyle = FontStyle.Bold;
+        _promptText.alignment = TextAnchor.MiddleCenter;
+        _promptText.color = Color.white;
+        _promptText.text = "[ MASH ATTACK / CLICK / SPACE TO OVERPOWER! ]";
+        var outline = promptGo.AddComponent<Outline>();
+        outline.effectColor = new Color(0f, 0f, 0f, 0.92f);
+        outline.effectDistance = new Vector2(2f, -2f);
+
+        // Subtitle beneath bar
+        var subGo = new GameObject("ClashSubLabel");
+        subGo.transform.SetParent(holder.transform, false);
+        var srt = subGo.AddComponent<RectTransform>();
+        srt.anchorMin = new Vector2(0.5f, 0f);
+        srt.anchorMax = new Vector2(0.5f, 0f);
+        srt.anchoredPosition = new Vector2(0f, -26f);
+        srt.sizeDelta = new Vector2(820f, 34f);
+        _subText = subGo.AddComponent<Text>();
+        _subText.font = font;
+        _subText.fontSize = 20;
+        _subText.fontStyle = FontStyle.Bold;
+        _subText.alignment = TextAnchor.MiddleCenter;
+        _subText.color = new Color(0.88f, 0.96f, 1f, 0.92f);
+        _subText.text = "COURIER OVERRIDE   <<   FINAL CLASH   >>   MYDOOM.EXE";
+    }
+
+    private void CreateBar(string name, Vector2 anchorMin, Vector2 anchorMax, Vector2 pos, Vector2 size, Color col)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(transform, false);
+        var rt = go.AddComponent<RectTransform>();
+        rt.anchorMin = anchorMin;
+        rt.anchorMax = anchorMax;
+        rt.anchoredPosition = pos;
+        rt.sizeDelta = size;
+        var img = go.AddComponent<Image>();
+        img.color = col;
+    }
+
+    public void SetProgress(float progress, bool mashedThisFrame)
+    {
+        float p = Mathf.Clamp01(progress);
+        float w = (_barWidth - 10f) * p;
+        if (_playerFillRt != null) _playerFillRt.sizeDelta = new Vector2(w, 0f);
+        if (_dividerRt != null) _dividerRt.anchoredPosition = new Vector2(w, 0f);
+
+        if (mashedThisFrame) _pulseFlash = 1f;
+        _pulseFlash = Mathf.MoveTowards(_pulseFlash, 0f, 6.5f * Time.unscaledDeltaTime);
+
+        if (_promptText != null)
+        {
+            float scale = 1f + 0.08f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 14f)) + 0.10f * _pulseFlash;
+            _promptText.transform.localScale = new Vector3(scale, scale, 1f);
+            _promptText.color = Color.Lerp(new Color(0.85f, 0.98f, 1f, 1f), new Color(1f, 0.94f, 0.32f, 1f), _pulseFlash);
+        }
+        if (_barFrameImg != null)
+        {
+            _barFrameImg.color = Color.Lerp(new Color(0.95f, 0.95f, 0.98f, 0.95f), new Color(0.25f, 1f, 0.95f, 1f), _pulseFlash);
+        }
+    }
+
+    public void SetHeadline(string headline, Color color)
+    {
+        if (_promptText != null)
+        {
+            _promptText.text = headline;
+            _promptText.color = color;
+        }
+    }
+}

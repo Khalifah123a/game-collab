@@ -202,6 +202,35 @@ public class BossAnimationBridge : MonoBehaviour
                 animator.PlaySmart(slashState, phase, attackState);
                 break;
 
+            case Boss_Grounded.BossState.AttackSpikes:
+                animator.PlaySmart("SpikeCast", phase, attackState, slashState);
+                break;
+
+            case Boss_Grounded.BossState.AttackHomingBarrage:
+                animator.PlaySmart("HomingCast", phase, attackState, idleState);
+                break;
+
+            case Boss_Grounded.BossState.P2MorphIn:
+                animator.PlaySmart(phaseShiftState, phase, "Special", idleState);
+                break;
+
+            case Boss_Grounded.BossState.P2MorphOut:
+                animator.PlaySmart("MorphBack", phase, phaseShiftState, idleState);
+                break;
+
+            case Boss_Grounded.BossState.P2DashWindup:
+            case Boss_Grounded.BossState.P2DashActive:
+                animator.PlaySmart("P2Dash", phase, dashState, attackState);
+                break;
+
+            case Boss_Grounded.BossState.P2DashAfter:
+                animator.PlaySmart("P2AfterDash", phase, dashState, idleState);
+                break;
+
+            case Boss_Grounded.BossState.Phase3Cutscene:
+                // Driven directly by Boss_Grounded Phase 3 cutscene choreography
+                break;
+
             case Boss_Grounded.BossState.WindupDash:
                 animator.PlaySmart(windupState, phase, dashState, walkState);
                 break;

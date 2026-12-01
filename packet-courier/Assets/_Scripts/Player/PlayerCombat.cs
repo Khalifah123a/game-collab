@@ -235,6 +235,12 @@ public class PlayerCombat : MonoBehaviour
             if (_killStreakTimer <= 0f) _killStreak = 0;
         }
 
+        if (Boss_Grounded.IsCutsceneActive)
+        {
+            if (IsAttacking) CancelAttack();
+            return;
+        }
+
         var input = InputManager.Instance;
         if (input && input.attackPressed)
         {

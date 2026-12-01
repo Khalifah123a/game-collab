@@ -20,16 +20,26 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         Stalk,
         WindupCleave,
         AttackCleave,
+        AttackSpikes,
+        AttackHomingBarrage,
         WindupDash,
         AttackDash,
+        P2MorphIn,
+        P2DashWindup,
+        P2DashActive,
+        P2DashAfter,
+        P2MorphOut,
         JumpUp,
         SlamFall,
         SlamRecover,
         PhaseShift,
+        Phase3Cutscene,
         Stunned,
         Exhausted,
         Dead
     }
+
+    public static bool IsCutsceneActive { get; private set; }
 
     [Header("Identity & Stats")]
     public string bossName = "SENTINEL_01 // CORE WARDEN";
@@ -110,6 +120,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private bool _pendingComboSlash;
     private int _slamChainCounter;
     private int _attackPatternIndex;
+    private int _p2NormalAttackCount;
+    private int _p2DashesRemaining;
+    private int _p2DashIndex;
+    private float _homingFireTimer;
+    private bool _spikesWave2Fired;
+    private bool _inClashPose;
+    private bool _cutsceneDrivingPosition;
+    private BossFinalClashUI _clashUI;
+    private Coroutine _phase3CutsceneRoutine;
     private float _dashDir = -1f;
     private Vector2 _squashScale = Vector2.one;
 
@@ -271,6 +290,14 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         return arr;
     }
 
+    private static Sprite[] ReverseFrames(Sprite[] source)
+    {
+        if (source == null || source.Length == 0) return new Sprite[0];
+        var arr = new Sprite[source.Length];
+        for (int i = 0; i < source.Length; i++) arr[i] = source[source.Length - 1 - i];
+        return arr;
+    }
+
     private void LoadBuiltInMyDoomSprites(ModularSpriteAnimator anim)
     {
         var p1Idle = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1Idle");
@@ -291,7 +318,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         anim.useExternalFacing = true;
         anim.applyStateTint = false;
 
-        // Phase 1: Armored MyDoom Knight
+        // Phase 1 & Phase 2 Normal Armored Form
         anim.AddState("Idle", p1Idle, 7f, true);
         anim.AddState("Walk", (p1Walk != null && p1Walk.Length > 0) ? p1Walk : p1Idle, 9f, true);
         if (p1Atk1 != null && p1Atk1.Length > 0)
@@ -302,19 +329,24 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         }
         if (p1Atk2 != null && p1Atk2.Length > 0)
         {
-            anim.AddState("Dash", p1Atk2, 15f, false);
+            // Bottom Spike Eruption animation (MDBP1_Attack2, 7 frames)
+            anim.AddState("SpikeCast", p1Atk2, 10f, false);
+            anim.AddState("Dash", p1Atk2, 14f, false);
         }
         if (p1Atk3 != null && p1Atk3.Length > 0)
         {
+            // Looped Homing Missile Barrage casting animation (MDBP1_Attack3, 2 frames looped)
+            anim.AddState("HomingCast", p1Atk3, 7f, true);
             anim.AddState("Jump", p1Atk3, 8f, false);
             anim.AddState("Slam", p1Atk3, 9f, false);
             anim.AddState("JumpSlam", p1Atk3, 9f, false);
         }
 
-        // Phase Shift (1->2 & 2->3): Crimson Eye Metamorphosis
+        // Phase Transition / Dash Form Morph In & Out (PhaseTransition, 6 frames)
         if (pTrans != null && pTrans.Length > 0)
         {
-            anim.AddState("PhaseShift", pTrans, 8f, false);
+            anim.AddState("PhaseShift", pTrans, 10f, false);
+            anim.AddState("MorphBack", ReverseFrames(pTrans), 10f, false);
             anim.AddState("Death", pTrans, 7f, false);
         }
         else
@@ -322,34 +354,25 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             anim.AddState("Death", p1Idle, 7f, false);
         }
 
-        // Phase 2 (_P2): Winged Crimson Berserk Form
+        // Phase 2 Special Dash Form (MDBP2_Attack4: frames 0..3 = dash form, LAST frame 4 = after-dash pose!)
         if (p2Atk4 != null && p2Atk4.Length > 0)
         {
-            anim.AddState("Idle_P2", SliceFrames(p2Atk4, 0, 3), 8f, true);
-            anim.AddState("Walk_P2", (p1Walk != null && p1Walk.Length > 0) ? p1Walk : p2Atk4, 11f, true);
-            anim.AddState("Windup_P2", SliceFrames(p2Atk4, 0, 2), 9f, false);
-            anim.AddState("Slash_P2", p2Atk4, 14f, false);
-            anim.AddState("Attack_P2", p2Atk4, 14f, false);
-            anim.AddState("Dash_P2", p2Atk4, 15f, false);
-            anim.AddState("Slam_P2", p2Atk4, 13f, false);
-            anim.AddState("Jump_P2", SliceFrames(p2Atk4, 2, 2), 9f, false);
+            int dashCount = Mathf.Max(1, p2Atk4.Length - 1);
+            anim.AddState("P2Dash", SliceFrames(p2Atk4, 0, dashCount), 14f, true);
+            anim.AddState("P2AfterDash", SliceFrames(p2Atk4, p2Atk4.Length - 1, 1), 10f, false);
         }
 
-        // Phase 3 (_P3): Final Eldritch Crimson Maw Form
+        // Phase 3 Cutscene & Final Clash (MDFP_Anim1: full scream + LAST TWO sprites looped; MDFP_Anim2: LAST sprite facing down for clash!)
         if (fpAnim1 != null && fpAnim1.Length > 0)
         {
+            anim.AddState("FP_ScreamIntro", fpAnim1, 9f, false);
+            int loopStart = Mathf.Max(0, fpAnim1.Length - 2);
+            anim.AddState("FP_ScreamLoop", SliceFrames(fpAnim1, loopStart, fpAnim1.Length - loopStart), 10f, true);
             anim.AddState("Idle_P3", fpAnim1, 9f, true);
-            anim.AddState("Walk_P3", fpAnim1, 11f, true);
-            anim.AddState("Dash_P3", fpAnim1, 14f, true);
-            anim.AddState("Hurt_P3", SliceFrames(fpAnim1, 0, 1), 10f, false);
         }
         if (fpAnim2 != null && fpAnim2.Length > 0)
         {
-            anim.AddState("Windup_P3", SliceFrames(fpAnim2, 0, 1), 8f, false);
-            anim.AddState("Slash_P3", fpAnim2, 10f, false);
-            anim.AddState("Attack_P3", fpAnim2, 10f, false);
-            anim.AddState("Jump_P3", fpAnim2, 9f, false);
-            anim.AddState("Slam_P3", fpAnim2, 10f, false);
+            anim.AddState("FP_Clash", SliceFrames(fpAnim2, fpAnim2.Length - 1, 1), 10f, false);
         }
 
         anim.AddState("Hurt", SliceFrames(p1Idle, 0, 1), 10f, false);
@@ -375,15 +398,28 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     public void ResetForRetry(Vector3 spawnPos)
     {
         StopAllCoroutines();
+        CleanupPhase3Cutscene();
+        BossFloorSpike.ClearAll();
+        BossHomingMissile.ClearAll();
         _hitPoints = Mathf.Max(1, maxHitPoints);
         _phase = 1;
         _state = BossState.Dormant;
         _attackPatternIndex = 0;
+        _p2NormalAttackCount = 0;
+        _p2DashesRemaining = 0;
+        _p2DashIndex = 0;
         _slamChainCounter = 0;
         _pendingComboSlash = false;
         _swingHitApplied = false;
+        _inClashPose = false;
+        _cutsceneDrivingPosition = false;
         transform.position = spawnPos;
-        if (_rb != null) _rb.linearVelocity = Vector2.zero;
+        if (_rb != null)
+        {
+            _rb.simulated = true;
+            _rb.gravityScale = 3.0f;
+            _rb.linearVelocity = Vector2.zero;
+        }
         if (_solidCollider != null) _solidCollider.enabled = true;
         if (_hurtboxCollider != null) _hurtboxCollider.enabled = true;
         SnapFeetToGround();
@@ -392,6 +428,26 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         if (_slashArcRenderer != null) _slashArcRenderer.enabled = false;
         if (_warningBadge != null) _warningBadge.gameObject.SetActive(false);
         BossTracker.ClearIfSame(this);
+    }
+
+    private void CleanupPhase3Cutscene()
+    {
+        IsCutsceneActive = false;
+        _inClashPose = false;
+        _cutsceneDrivingPosition = false;
+        _phase3CutsceneRoutine = null;
+        if (_clashUI != null)
+        {
+            Destroy(_clashUI.gameObject);
+            _clashUI = null;
+        }
+        if (_playerController != null)
+        {
+            _playerController.isFrozen = false;
+            var pa = _playerController.GetComponent<PlayerAnimator>();
+            if (pa != null) pa.ClearCutsceneOverride();
+        }
+        AudioManager.SetBGMOverdrive(false, 1.0f, 0.45f);
     }
 
     private void BuildVisualAndHurtboxHierarchy()
@@ -664,6 +720,17 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _attackCooldown = Mathf.Max(0f, _attackCooldown - Time.fixedDeltaTime);
         _stateTimer -= Time.fixedDeltaTime;
 
+        if (_state == BossState.Phase3Cutscene)
+        {
+            if (_playerHealth == null || _playerHealth.isDead)
+            {
+                if (_phase3CutsceneRoutine != null) StopCoroutine(_phase3CutsceneRoutine);
+                CleanupPhase3Cutscene();
+            }
+            UpdateVisualsAndAnimator();
+            return;
+        }
+
         if (_playerHealth == null || _playerHealth.isDead || SafeZone.IsPlayerSafe)
         {
             if (_state != BossState.Dormant)
@@ -723,7 +790,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 if (_stateTimer <= 0f)
                 {
                     _state = BossState.Stalk;
-                    _attackCooldown = _phase >= 3 ? 0.3f : 0.45f;
+                    _attackCooldown = 0.45f;
                 }
                 break;
 
@@ -740,6 +807,14 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 UpdateAttackCleave();
                 break;
 
+            case BossState.AttackSpikes:
+                UpdateAttackSpikes();
+                break;
+
+            case BossState.AttackHomingBarrage:
+                UpdateAttackHomingBarrage();
+                break;
+
             case BossState.WindupDash:
                 _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
                 if (_stateTimer <= 0f) EnterAttackDash();
@@ -747,6 +822,40 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
             case BossState.AttackDash:
                 UpdateAttackDash();
+                break;
+
+            case BossState.P2MorphIn:
+                _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+                if (_stateTimer <= 0f) EnterP2DashWindup();
+                break;
+
+            case BossState.P2DashWindup:
+                _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+                if (_stateTimer <= 0f) EnterP2DashActive();
+                break;
+
+            case BossState.P2DashActive:
+                UpdateP2DashActive();
+                break;
+
+            case BossState.P2DashAfter:
+                _rb.linearVelocity = new Vector2(Mathf.MoveTowards(_rb.linearVelocity.x, 0f, 28f * Time.fixedDeltaTime), _rb.linearVelocity.y);
+                if (_stateTimer <= 0f)
+                {
+                    if (_p2DashesRemaining > 0) EnterP2DashWindup();
+                    else EnterP2MorphOut();
+                }
+                break;
+
+            case BossState.P2MorphOut:
+                _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+                if (_stateTimer <= 0f)
+                {
+                    if (_warningBadge != null) _warningBadge.gameObject.SetActive(false);
+                    _p2NormalAttackCount = 0;
+                    _state = BossState.Stalk;
+                    _attackCooldown = 0.65f;
+                }
                 break;
 
             case BossState.JumpUp:
@@ -761,32 +870,22 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 _rb.linearVelocity = new Vector2(Mathf.MoveTowards(_rb.linearVelocity.x, 0f, 28f * Time.fixedDeltaTime), _rb.linearVelocity.y);
                 if (_stateTimer <= 0f)
                 {
-                    if (_phase >= 3)
-                    {
-                        _slamChainCounter++;
-                        if (_slamChainCounter >= 2)
-                        {
-                            _slamChainCounter = 0;
-                            EnterExhausted(0.95f);
-                            break;
-                        }
-                    }
                     _state = BossState.Stalk;
-                    _attackCooldown = _phase >= 3 ? 0.35f : 0.55f;
+                    _attackCooldown = 0.55f;
                 }
                 break;
         }
 
-        if (_state == BossState.AttackDash || _state == BossState.SlamFall)
+        if (_state == BossState.AttackDash || _state == BossState.P2DashActive || _state == BossState.SlamFall)
         {
             _afterimageTimer -= Time.fixedDeltaTime;
             if (_afterimageTimer <= 0f && bodyRenderer != null)
             {
-                _afterimageTimer = 0.045f;
-                Color ghostTint = _phase >= 3
-                    ? new Color(1f, 0.16f, 0.45f, 0.55f)
+                _afterimageTimer = _state == BossState.P2DashActive ? 0.035f : 0.045f;
+                Color ghostTint = (_phase >= 3 || _state == BossState.P2DashActive)
+                    ? new Color(1f, 0.16f, 0.42f, 0.58f)
                     : new Color(1f, 0.25f, 0.28f, 0.48f);
-                SpriteAfterimageGhost.Spawn(bodyRenderer, ghostTint, 0.20f, -1);
+                SpriteAfterimageGhost.Spawn(bodyRenderer, ghostTint, 0.22f, -1);
             }
         }
         else
@@ -825,6 +924,27 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         }
     }
 
+    private void OnNormalPhase1AttackCompleted(float cooldown = 0.65f)
+    {
+        SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
+        if (_slashArcRenderer != null) _slashArcRenderer.enabled = false;
+        if (_warningBadge != null) _warningBadge.gameObject.SetActive(false);
+
+        if (_phase == 2)
+        {
+            _p2NormalAttackCount++;
+            if (_p2NormalAttackCount >= 3)
+            {
+                _p2NormalAttackCount = 0;
+                EnterP2MorphIn();
+                return;
+            }
+        }
+
+        _state = BossState.Stalk;
+        _attackCooldown = _phase >= 2 ? Mathf.Max(0.42f, cooldown * 0.85f) : cooldown;
+    }
+
     private void UpdateStalk()
     {
         FacePlayer();
@@ -832,7 +952,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         float absDx = Mathf.Abs(delta.x);
         float absDy = Mathf.Abs(delta.y);
 
-        float walkSpeed = _phase == 1 ? 4.2f : (_phase == 2 ? 5.3f : 6.4f);
+        float walkSpeed = _phase == 1 ? 4.2f : 5.1f;
         float desiredVx = absDx > 1.65f ? Mathf.Sign(delta.x) * walkSpeed : 0f;
         _rb.linearVelocity = new Vector2(desiredVx, _rb.linearVelocity.y);
 
@@ -846,7 +966,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             _footstepTimer -= Time.fixedDeltaTime;
             if (_footstepTimer <= 0f)
             {
-                _footstepTimer = _phase >= 3 ? 0.24f : 0.34f;
+                _footstepTimer = _phase >= 2 ? 0.26f : 0.34f;
                 AudioManager.PlayFootstep(_phase >= 2);
                 JuiceManager.SpawnDustPuff(transform.position + new Vector3(-_facing * 0.35f, 0.05f, 0f));
             }
@@ -854,32 +974,30 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         if (_attackCooldown > 0f) return;
 
-        // Close range melee cleave priority
-        if (absDx <= 3.1f && absDy <= 2.3f)
+        // Phase 2 triggers the special Morph -> 2-4 Accelerating Dash sequence after 3 normal Phase 1 attacks
+        if (_phase == 2 && _p2NormalAttackCount >= 3)
         {
-            EnterWindupCleave();
+            _p2NormalAttackCount = 0;
+            EnterP2MorphIn();
             return;
         }
 
-        // Mid/long range attack rotation based on phase
+        // Phase 1 & Phase 2 Normal Attack Rotation: Cleave (Attack1), Bottom Spikes (Attack2+Proj1), Homing Barrage (Attack3+Proj2)
+        int slot = _attackPatternIndex % 3;
         _attackPatternIndex++;
-        if (_phase == 1)
+
+        if (slot == 0)
         {
-            if (absDx <= 9.0f) EnterWindupDash();
+            if (absDx <= 3.6f && absDy <= 2.4f) EnterWindupCleave();
+            else EnterAttackSpikes();
         }
-        else if (_phase == 2)
+        else if (slot == 1)
         {
-            if (_attackPatternIndex % 2 == 0) EnterJumpSlam();
-            else EnterWindupDash();
+            EnterAttackSpikes();
         }
-        else // Phase 3: Aggressive Jump Slam + Combo Dash->Cleave
+        else
         {
-            if (_attackPatternIndex % 2 == 0) EnterJumpSlam();
-            else
-            {
-                _pendingComboSlash = true;
-                EnterWindupDash();
-            }
+            EnterAttackHomingBarrage();
         }
     }
 
@@ -887,7 +1005,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     {
         FacePlayer();
         _state = BossState.WindupCleave;
-        _stateTimer = _phase == 1 ? 0.42f : (_phase == 2 ? 0.34f : 0.27f);
+        _stateTimer = _phase == 1 ? 0.38f : 0.32f;
         _swingHitApplied = false;
         _squashScale = new Vector2(0.86f, 1.16f);
         TriggerAnim("Windup");
@@ -909,32 +1027,34 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private void EnterAttackCleave()
     {
         _state = BossState.AttackCleave;
-        _stateTimer = 0.17f;
+        _stateTimer = _usingMyDoomSprites ? 0.36f : 0.17f;
         _swingHitApplied = false;
-        _rb.linearVelocity = new Vector2(_facing * (_phase >= 3 ? 9.5f : 7.0f), _rb.linearVelocity.y);
+        _rb.linearVelocity = new Vector2(_facing * 7.4f, _rb.linearVelocity.y);
         _squashScale = new Vector2(1.24f, 0.86f);
         TriggerAnim("Slash");
-        AudioManager.Play("sfx_slash", 0.9f, _phase >= 3 ? 1.12f : 0.95f);
+        AudioManager.Play("sfx_slash", 0.9f, _phase >= 2 ? 1.06f : 0.95f);
 
         SetTelegraph(
             true,
             new Vector2(_facing * 1.45f, 1.05f),
             new Vector2(2.6f, 1.85f),
-            new Color(1f, 0.18f, 0.25f, 0.52f));
+            new Color(1f, 0.18f, 0.25f, 0.42f));
 
-        if (_slashArcRenderer != null)
+        if (_slashArcRenderer != null && !_usingMyDoomSprites)
         {
             _slashArcRenderer.enabled = true;
-            _slashArcRenderer.color = _phase >= 3 ? new Color(1f, 0.2f, 0.45f, 0.95f) : new Color(1f, 0.55f, 0.15f, 0.95f);
+            _slashArcRenderer.color = new Color(1f, 0.55f, 0.15f, 0.95f);
         }
     }
 
     private void UpdateAttackCleave()
     {
+        _rb.linearVelocity = new Vector2(Mathf.MoveTowards(_rb.linearVelocity.x, 0f, 18f * Time.fixedDeltaTime), _rb.linearVelocity.y);
+
         if (!_swingHitApplied)
         {
-            Vector2 hitCenter = (Vector2)transform.position + new Vector2(_facing * 1.45f, 1.05f);
-            Vector2 hitSize = new Vector2(2.65f, 1.9f);
+            Vector2 hitCenter = (Vector2)transform.position + new Vector2(_facing * 1.55f, 1.05f);
+            Vector2 hitSize = new Vector2(2.75f, 1.9f);
             if (TryStrikePlayerInBox(hitCenter, hitSize, cleaveDamage, _facing, parryable: true))
             {
                 _swingHitApplied = true;
@@ -944,23 +1064,300 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         if (_stateTimer <= 0f)
         {
-            SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
-            if (_slashArcRenderer != null) _slashArcRenderer.enabled = false;
-            if (_warningBadge != null) _warningBadge.gameObject.SetActive(false);
+            OnNormalPhase1AttackCompleted(0.62f);
+        }
+    }
 
-            if (_phase >= 3)
+    // -------------------------------------------------------------------------
+    // Phase 1/2 Attack 2: Bottom Spike Eruption (MDBP1_Attack2 + Projectiles1)
+    // -------------------------------------------------------------------------
+    private void EnterAttackSpikes()
+    {
+        FacePlayer();
+        _state = BossState.AttackSpikes;
+        _stateTimer = _phase >= 2 ? 1.15f : 0.95f;
+        _spikesWave2Fired = false;
+        _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+        _squashScale = new Vector2(1.22f, 0.82f);
+
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("SpikeCast"))
+            customSpriteAnimator.Play("SpikeCast", forceRestart: true);
+        else
+            TriggerAnim("Slash");
+
+        if (_warningBadge != null)
+        {
+            _warningBadge.text = "SPIKES!";
+            _warningBadge.color = new Color(1f, 0.30f, 0.22f, 1f);
+            _warningBadge.gameObject.SetActive(true);
+        }
+
+        AudioManager.Play("sfx_attack", 0.9f, 0.72f);
+        JuiceManager.Shake(0.22f);
+        SpawnFloorSpikeWave(count: _phase >= 2 ? 4 : 3, offsetShift: 0f);
+    }
+
+    private void UpdateAttackSpikes()
+    {
+        _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+
+        if (_phase >= 2 && !_spikesWave2Fired && _stateTimer <= 0.55f)
+        {
+            _spikesWave2Fired = true;
+            SpawnFloorSpikeWave(count: 3, offsetShift: 1.35f);
+        }
+
+        if (_stateTimer <= 0f)
+        {
+            OnNormalPhase1AttackCompleted(0.68f);
+        }
+    }
+
+    private void SpawnFloorSpikeWave(int count, float offsetShift)
+    {
+        if (_cachedMyDoomPillarFrames == null)
+            _cachedMyDoomPillarFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles1");
+
+        float floorY = _hasArenaBounds ? _arenaFloorY : transform.position.y;
+        float minX = _hasArenaBounds ? _arenaMinX + 1.2f : transform.position.x - 12f;
+        float maxX = _hasArenaBounds ? _arenaMaxX - 1.2f : transform.position.x + 12f;
+        float centerX = _playerHealth != null ? _playerHealth.transform.position.x : (transform.position.x + _facing * 4f);
+        float spacing = 2.65f;
+
+        for (int i = 0; i < count; i++)
+        {
+            float rel = (i - (count - 1) * 0.5f) * spacing + offsetShift;
+            float spawnX = Mathf.Clamp(centerX + rel, minX, maxX);
+            BossFloorSpike.Spawn(
+                spawnX,
+                floorY,
+                _cachedMyDoomPillarFrames,
+                damage: 20f,
+                telegraphDuration: _phase >= 2 ? 0.48f : 0.56f,
+                activeDuration: 0.44f);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 1/2 Attack 3: 5-6s Homing Missile Barrage (MDBP1_Attack3 looped + Projectiles2)
+    // -------------------------------------------------------------------------
+    private void EnterAttackHomingBarrage()
+    {
+        FacePlayer();
+        _state = BossState.AttackHomingBarrage;
+        _stateTimer = UnityEngine.Random.Range(5.2f, 5.9f); // 5-6 second barrage!
+        _homingFireTimer = 0.45f;
+        _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+        _squashScale = new Vector2(0.88f, 1.15f);
+
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("HomingCast"))
+            customSpriteAnimator.Play("HomingCast", forceRestart: true);
+        else
+            TriggerAnim("JumpSlam");
+
+        if (_warningBadge != null)
+        {
+            _warningBadge.text = "LOCK-ON!";
+            _warningBadge.color = new Color(1f, 0.25f, 0.45f, 1f);
+            _warningBadge.gameObject.SetActive(true);
+        }
+
+        AudioManager.Play("sfx_powerup", 0.78f, 1.15f);
+        JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.22f, 0.38f, 0.85f), 0.35f, 2.4f, 0.25f);
+    }
+
+    private void UpdateAttackHomingBarrage()
+    {
+        FacePlayer();
+        _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+
+        // Keep MDBP1_Attack3 looped continuously during the 5-6s barrage
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("HomingCast") && !customSpriteAnimator.IsPlayingState("HomingCast"))
+        {
+            customSpriteAnimator.Play("HomingCast");
+        }
+
+        _homingFireTimer -= Time.fixedDeltaTime;
+        if (_homingFireTimer <= 0f)
+        {
+            _homingFireTimer = _phase >= 2 ? 0.78f : 0.96f;
+            LaunchHomingMissile();
+        }
+
+        if (_stateTimer <= 0f)
+        {
+            OnNormalPhase1AttackCompleted(0.80f);
+        }
+    }
+
+    private void LaunchHomingMissile()
+    {
+        if (_cachedMyDoomOrbSprite == null)
+        {
+            var orbFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles2");
+            if (orbFrames != null && orbFrames.Length > 0) _cachedMyDoomOrbSprite = orbFrames[0];
+        }
+
+        Vector2 spawnPos = (Vector2)transform.position + new Vector2(_facing * 0.75f, 1.65f);
+        Vector2 launchDir = new Vector2(_facing * 0.75f, UnityEngine.Random.Range(0.55f, 1.05f)).normalized;
+        float speed = _phase >= 2 ? 8.3f : 7.1f;
+        float turnDeg = _phase >= 2 ? 195f : 155f;
+
+        BossHomingMissile.Spawn(
+            spawnPos,
+            launchDir,
+            _cachedMyDoomOrbSprite != null ? _cachedMyDoomOrbSprite : GetPixelSprite(),
+            speed,
+            turnDeg,
+            damage: 16f);
+
+        JuiceManager.SpawnHitSlashCross(spawnPos, 15f, new Color(1f, 0.28f, 0.42f, 1f), 0.75f);
+        AudioManager.Play("sfx_shoot", 0.75f, UnityEngine.Random.Range(0.78f, 0.94f));
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 2 Special: Morph In -> 2-4 Accelerating Dashes (MDBP2_Attack4) -> Morph Out
+    // -------------------------------------------------------------------------
+    private void EnterP2MorphIn()
+    {
+        FacePlayer();
+        _state = BossState.P2MorphIn;
+        _stateTimer = 0.60f;
+        _p2DashesRemaining = UnityEngine.Random.Range(2, 5); // 2 to 4 dashes!
+        _p2DashIndex = 0;
+        _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+        _squashScale = new Vector2(1.32f, 0.76f);
+
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("PhaseShift"))
+            customSpriteAnimator.Play("PhaseShift", forceRestart: true);
+
+        if (_warningBadge != null)
+        {
+            _warningBadge.text = "MORPH >>";
+            _warningBadge.color = new Color(1f, 0.2f, 0.35f, 1f);
+            _warningBadge.gameObject.SetActive(true);
+        }
+
+        JuiceManager.Shake(0.35f);
+        JuiceManager.ZoomPunch(-0.26f);
+        JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.2f, 0.38f, 0.95f), 0.4f, 3.2f, 0.28f);
+        AudioManager.Play("sfx_powerup", 0.9f, 1.25f);
+    }
+
+    private void EnterP2DashWindup()
+    {
+        FacePlayer();
+        _dashDir = _facing;
+        _state = BossState.P2DashWindup;
+        // Each successive dash gets tighter windup!
+        _stateTimer = Mathf.Max(0.18f, 0.38f - _p2DashIndex * 0.065f);
+        _swingHitApplied = false;
+        _squashScale = new Vector2(1.18f, 0.80f);
+
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("P2Dash"))
+            customSpriteAnimator.Play("P2Dash", forceRestart: true);
+
+        if (_warningBadge != null)
+        {
+            _warningBadge.text = $"DASH x{_p2DashIndex + 1} >>";
+            _warningBadge.color = new Color(1f, 0.28f, 0.22f, 1f);
+            _warningBadge.gameObject.SetActive(true);
+        }
+
+        SetTelegraph(
+            true,
+            new Vector2(_dashDir * 4.0f, 0.45f),
+            new Vector2(8.0f, 0.44f),
+            new Color(1f, 0.16f, 0.28f, 0.60f));
+    }
+
+    private void EnterP2DashActive()
+    {
+        _state = BossState.P2DashActive;
+        _stateTimer = Mathf.Max(0.20f, 0.30f - _p2DashIndex * 0.025f);
+        _swingHitApplied = false;
+        _squashScale = new Vector2(1.36f, 0.74f);
+
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("P2Dash"))
+            customSpriteAnimator.Play("P2Dash");
+
+        JuiceManager.Shake(0.22f);
+        JuiceManager.SpawnDashBurst(HitTransform.position, new Vector2(_dashDir, 0f), new Color(1f, 0.2f, 0.35f, 0.95f));
+        AudioManager.Play("sfx_dash", 0.95f, 0.82f + _p2DashIndex * 0.10f);
+        SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
+    }
+
+    private void UpdateP2DashActive()
+    {
+        // Accelerating speed on every consecutive dash (16.5 -> 20.5 -> 24.5 -> 28.5)!
+        float dashSpeed = 16.5f + _p2DashIndex * 4.0f;
+        _rb.linearVelocity = new Vector2(_dashDir * dashSpeed, _rb.linearVelocity.y);
+
+        if (!_swingHitApplied)
+        {
+            Vector2 hitCenter = (Vector2)transform.position + new Vector2(_dashDir * 0.55f, 1.0f);
+            Vector2 hitSize = new Vector2(2.0f, 1.9f);
+            if (TryStrikePlayerInBox(hitCenter, hitSize, dashDamage, _dashDir, parryable: true))
             {
-                _slamChainCounter++;
-                if (_slamChainCounter >= 2)
+                _swingHitApplied = true;
+                if (_state == BossState.Stunned)
                 {
-                    _slamChainCounter = 0;
-                    EnterExhausted(0.9f);
+                    _p2DashesRemaining = 0;
                     return;
                 }
             }
-            _state = BossState.Stalk;
-            _attackCooldown = _phase >= 3 ? 0.35f : 0.65f;
         }
+
+        if (_hasArenaBounds && ((_dashDir < 0 && transform.position.x <= _arenaMinX + 1.05f) ||
+                                (_dashDir > 0 && transform.position.x >= _arenaMaxX - 1.05f)))
+        {
+            _stateTimer = 0f;
+        }
+
+        if (_stateTimer <= 0f)
+        {
+            EnterP2DashAfter();
+        }
+    }
+
+    private void EnterP2DashAfter()
+    {
+        _p2DashesRemaining = Mathf.Max(0, _p2DashesRemaining - 1);
+        _p2DashIndex++;
+        _state = BossState.P2DashAfter;
+        _stateTimer = _p2DashesRemaining > 0 ? 0.26f : 0.45f;
+        _rb.linearVelocity = new Vector2(_dashDir * 4.5f, _rb.linearVelocity.y);
+        _squashScale = new Vector2(0.84f, 1.18f);
+
+        // Hold LAST sprite of MyDoomBossP2_Attack4 as the crisp after-dash recovery pose!
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("P2AfterDash"))
+            customSpriteAnimator.Play("P2AfterDash", forceRestart: true);
+
+        JuiceManager.SpawnDustPuff(transform.position + new Vector3(_dashDir * 0.4f, 0.1f, 0f));
+        AudioManager.PlayLand();
+    }
+
+    private void EnterP2MorphOut()
+    {
+        _state = BossState.P2MorphOut;
+        _stateTimer = 0.58f;
+        _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+        _squashScale = new Vector2(1.25f, 0.80f);
+
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("MorphBack"))
+            customSpriteAnimator.Play("MorphBack", forceRestart: true);
+        else if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("PhaseShift"))
+            customSpriteAnimator.Play("PhaseShift", forceRestart: true);
+
+        if (_warningBadge != null)
+        {
+            _warningBadge.text = "REVERT";
+            _warningBadge.color = new Color(1f, 0.65f, 0.25f, 1f);
+            _warningBadge.gameObject.SetActive(true);
+        }
+
+        JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.55f, 0.2f, 0.85f), 0.35f, 2.5f, 0.25f);
+        AudioManager.Play("sfx_powerup", 0.78f, 0.82f);
     }
 
     private void EnterWindupDash()
@@ -1243,8 +1640,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         }
         if (_state == BossState.Intro) return;
 
-        // Armor invulnerability during brief phase transition roar
-        if (_state == BossState.PhaseShift)
+        // Armor invulnerability during brief phase transition roar & Phase 3 cinematic clash
+        if (_state == BossState.PhaseShift || _state == BossState.Phase3Cutscene)
         {
             JuiceManager.SpawnImpactSparks(HitTransform.position, Color.white, 0f);
             return;
@@ -1297,6 +1694,18 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private void StartPhaseShift(int newPhase, bool refillHealth = false)
     {
         _phase = newPhase;
+
+        // Phase 3 replaces the regular fight with the full Final Form Cutscene & Button-Mash Clash!
+        if (_phase >= 3)
+        {
+            if (_phase3CutsceneRoutine != null) StopCoroutine(_phase3CutsceneRoutine);
+            _phase3CutsceneRoutine = StartCoroutine(Phase3CutsceneAndClashRoutine());
+            return;
+        }
+
+        _p2NormalAttackCount = 0;
+        _p2DashesRemaining = 0;
+        _p2DashIndex = 0;
         _state = BossState.PhaseShift;
         _phaseShiftDuration = refillHealth ? 1.15f : 0.88f;
         _stateTimer = _phaseShiftDuration;
@@ -1326,14 +1735,14 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         JuiceManager.SpawnDataDissolve(HitTransform.position, 18, _phaseTint);
         JuiceManager.SpawnHitRing(HitTransform.position, _phaseTint, 0.55f, 4.8f, 0.38f);
         JuiceManager.SpawnHitRing(HitTransform.position, Color.white, 0.35f, 3.1f, 0.26f);
-        string phaseBanner = _phase >= 3 ? "FINAL FORM // MYDOOM.EXE" : $"PHASE {_phase} // OVERCLOCK";
+        string phaseBanner = $"PHASE {_phase} // OVERCLOCK";
         JuiceManager.SpawnDamageNumber(HitTransform.position + Vector3.up * 0.9f, phaseBanner, _phaseTint, 1.38f);
-        AudioManager.Play("sfx_powerup", 0.95f, _phase == 2 ? 0.95f : 1.18f);
-        AudioManager.Play("sfx_explosion", 0.55f, _phase == 2 ? 0.85f : 1.05f);
+        AudioManager.Play("sfx_powerup", 0.95f, 0.95f);
+        AudioManager.Play("sfx_explosion", 0.55f, 0.85f);
 
         if (_warningBadge != null)
         {
-            _warningBadge.text = _phase == 2 ? "FASE 2 / 3 !!" : "FASE 3 / 3 — OVERDRIVE!!";
+            _warningBadge.text = "FASE 2 / 3 !!";
             _warningBadge.color = _phaseTint;
             _warningBadge.gameObject.SetActive(true);
         }
@@ -1349,9 +1758,377 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         // Phase eruption spawns twin ground shockwaves so the phase transition feels dramatic
         float minBound = _hasArenaBounds ? _arenaMinX + 0.5f : transform.position.x - 14f;
         float maxBound = _hasArenaBounds ? _arenaMaxX - 0.5f : transform.position.x + 14f;
-        float waveSpeed = _phase >= 3 ? 8.2f : 6.8f;
-        SpawnGroundShockwave(-1f, waveSpeed, minBound, maxBound);
-        SpawnGroundShockwave(1f, waveSpeed, minBound, maxBound);
+        SpawnGroundShockwave(-1f, 6.8f, minBound, maxBound);
+        SpawnGroundShockwave(1f, 6.8f, minBound, maxBound);
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3 Finale: Metamorphosis -> 3-4s Eldritch Scream -> 3s Sky Ascent
+    // (Intense Music Transition) -> Sky-Dive Button-Mash Clash (MDFP_Anim2 last sprite)
+    // -------------------------------------------------------------------------
+    private IEnumerator Phase3CutsceneAndClashRoutine()
+    {
+        _state = BossState.Phase3Cutscene;
+        IsCutsceneActive = true;
+        _cutsceneDrivingPosition = true;
+        _inClashPose = false;
+        _hitPoints = Mathf.Max(1, maxHitPoints);
+        _phaseRefillProgress = 1f;
+
+        // Clear lingering projectiles so the cinematic plays cleanly
+        BossFloorSpike.ClearAll();
+        BossHomingMissile.ClearAll();
+        SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
+        if (_slashArcRenderer != null) _slashArcRenderer.enabled = false;
+        if (_warningBadge != null) _warningBadge.gameObject.SetActive(false);
+        ApplyPhaseVisuals(3);
+
+        // Lock boss physics for choreographed cutscene flight
+        if (_rb != null)
+        {
+            _rb.linearVelocity = Vector2.zero;
+            _rb.gravityScale = 0f;
+        }
+        if (_solidCollider != null) _solidCollider.enabled = false;
+
+        CachePlayerRefs();
+        float floorY = _hasArenaBounds ? _arenaFloorY : transform.position.y;
+        float arenaMidX = _hasArenaBounds ? (_arenaMinX + _arenaMaxX) * 0.5f : transform.position.x;
+
+        // Hold player smoothly in cinematic frame
+        Rigidbody2D playerRb = _playerController != null ? _playerController.GetComponent<Rigidbody2D>() : null;
+        PlayerAnimator playerAnim = _playerController != null ? _playerController.GetComponent<PlayerAnimator>() : null;
+        if (_playerController != null)
+        {
+            _playerController.isFrozen = true;
+            if (playerRb != null) playerRb.linearVelocity = Vector2.zero;
+            if (playerAnim != null) playerAnim.SetCutsceneOverride("Idle", 1f);
+        }
+
+        // Frame player slightly left of center & boss slightly right of center on the ground
+        Vector3 playerAnchor = new Vector3(arenaMidX - 2.6f, floorY + 0.55f, 0f);
+        Vector3 bossGroundAnchor = new Vector3(arenaMidX + 2.4f, floorY + 0.05f, 0f);
+        _facing = -1;
+
+        // === STAGE 1: METAMORPHOSIS INTO FINAL FORM (PhaseTransition) ===
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("PhaseShift"))
+            customSpriteAnimator.Play("PhaseShift", forceRestart: true);
+
+        JuiceManager.SlowMo(0.28f, 0.35f);
+        JuiceManager.ZoomPunch(-0.55f);
+        JuiceManager.Shake(0.65f);
+        JuiceManager.TriggerImpactFlash(new Color(1f, 0.16f, 0.38f, 0.32f), 0.14f);
+        JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.18f, 0.45f, 0.95f), 0.5f, 5.2f, 0.42f);
+        JuiceManager.SpawnDamageNumber(HitTransform.position + Vector3.up * 1.1f, "FINAL FORM // MYDOOM.EXE", new Color(1f, 0.2f, 0.42f, 1f), 1.45f);
+        AudioManager.Play("sfx_powerup", 1.0f, 1.18f);
+        AudioManager.Play("sfx_explosion", 0.72f, 0.78f);
+
+        float morphT = 0f;
+        const float morphDur = 0.80f;
+        Vector3 bossStartPos = transform.position;
+        Vector3 playerStartPos = _playerController != null ? _playerController.transform.position : playerAnchor;
+        while (morphT < morphDur)
+        {
+            morphT += Time.unscaledDeltaTime;
+            float k = Mathf.Clamp01(morphT / morphDur);
+            transform.position = Vector3.Lerp(bossStartPos, bossGroundAnchor, k);
+            if (_playerController != null)
+            {
+                _playerController.transform.position = Vector3.Lerp(playerStartPos, playerAnchor, k);
+                if (playerRb != null) playerRb.linearVelocity = Vector2.zero;
+            }
+            yield return null;
+        }
+        transform.position = bossGroundAnchor;
+        if (_playerController != null) _playerController.transform.position = playerAnchor;
+
+        // === STAGE 2: ELDRITCH SCREAM (MDFP_Anim1 full -> last 2 sprites looped for ~3.75s total) ===
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("FP_ScreamIntro"))
+            customSpriteAnimator.Play("FP_ScreamIntro", forceRestart: true);
+
+        AudioManager.Play("sfx_explosion", 0.85f, 0.52f);
+        JuiceManager.Shake(0.55f);
+        yield return new WaitForSeconds(0.55f);
+
+        // Loop LAST TWO sprites of MDFP_Anim1 for 3.2 seconds (total scream = 3.75s)
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("FP_ScreamLoop"))
+            customSpriteAnimator.Play("FP_ScreamLoop", forceRestart: true);
+
+        float screamElapsed = 0f;
+        const float screamLoopDuration = 3.20f;
+        float ringPulseTimer = 0f;
+        while (screamElapsed < screamLoopDuration)
+        {
+            if (_playerHealth == null || _playerHealth.isDead)
+            {
+                CleanupPhase3Cutscene();
+                yield break;
+            }
+            screamElapsed += Time.deltaTime;
+            ringPulseTimer -= Time.deltaTime;
+            _squashScale = new Vector2(1.0f + 0.08f * Mathf.Sin(Time.time * 32f), 1.0f + 0.08f * Mathf.Cos(Time.time * 32f));
+
+            if (ringPulseTimer <= 0f)
+            {
+                ringPulseTimer = 0.36f;
+                JuiceManager.Shake(0.34f);
+                JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.16f, 0.38f, 0.90f), 0.55f, 5.4f, 0.34f);
+                JuiceManager.SpawnRisingEmber(transform.position, new Color(1f, 0.2f, 0.45f, 1f));
+                AudioManager.Play("sfx_hurt", 0.55f, UnityEngine.Random.Range(0.46f, 0.58f));
+            }
+            yield return null;
+        }
+
+        // === STAGE 3: SKY ASCENT (3.0 SECONDS) + INTENSE MUSIC TRANSITION ===
+        AudioManager.SetBGMOverdrive(true, 1.24f, 2.2f);
+        AudioManager.Play("sfx_dash", 1.0f, 0.62f);
+        JuiceManager.Shake(0.45f);
+        JuiceManager.SpawnLandPlume(transform.position + Vector3.up * 0.4f, 1.6f, new Color(1f, 0.22f, 0.42f, 0.9f));
+
+        // Move courier to arena center ready for the sky-dive clash
+        Vector3 clashPlayerPos = new Vector3(arenaMidX, floorY + 0.55f, 0f);
+        Vector3 skyPos = new Vector3(arenaMidX, floorY + 16.5f, 0f);
+        Vector3 liftStart = transform.position;
+        Vector3 pLiftStart = _playerController != null ? _playerController.transform.position : clashPlayerPos;
+
+        // Spawn vertical crimson impact warning beacon during the 3-second ascent wait
+        var beaconGo = new GameObject("FinalClashImpactBeacon");
+        beaconGo.transform.position = new Vector3(arenaMidX, floorY + 5.5f, 0f);
+        beaconGo.transform.localScale = new Vector3(1.6f, 12.0f, 1f);
+        var beaconSr = beaconGo.AddComponent<SpriteRenderer>();
+        beaconSr.sprite = GetPixelSprite();
+        beaconSr.color = new Color(1f, 0.12f, 0.28f, 0.20f);
+        beaconSr.sortingOrder = 8;
+
+        float skyElapsed = 0f;
+        const float skyDuration = 3.0f;
+        float ghostTimer = 0f;
+        while (skyElapsed < skyDuration)
+        {
+            if (_playerHealth == null || _playerHealth.isDead)
+            {
+                if (beaconGo != null) Destroy(beaconGo);
+                CleanupPhase3Cutscene();
+                yield break;
+            }
+            skyElapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(skyElapsed / skyDuration);
+
+            // Rocket upward in the first 0.75s, then hover ominously off-screen while music builds!
+            float riseT = Mathf.Clamp01(skyElapsed / 0.75f);
+            float easeRise = riseT * riseT;
+            transform.position = Vector3.Lerp(liftStart, skyPos, easeRise);
+
+            if (riseT < 1f)
+            {
+                ghostTimer -= Time.deltaTime;
+                if (ghostTimer <= 0f && bodyRenderer != null)
+                {
+                    ghostTimer = 0.045f;
+                    SpriteAfterimageGhost.Spawn(bodyRenderer, new Color(1f, 0.16f, 0.42f, 0.65f), 0.25f, -1);
+                }
+            }
+
+            if (_playerController != null)
+            {
+                _playerController.transform.position = Vector3.Lerp(pLiftStart, clashPlayerPos, Mathf.Clamp01(skyElapsed / 0.85f));
+                if (playerRb != null) playerRb.linearVelocity = Vector2.zero;
+                if (playerAnim != null) playerAnim.SetCutsceneOverride("Idle", 1f);
+            }
+
+            if (beaconSr != null)
+            {
+                float pulse = 0.12f + 0.28f * Mathf.Abs(Mathf.Sin(Time.time * Mathf.Lerp(8f, 22f, t)));
+                beaconSr.color = new Color(1f, 0.12f, 0.28f, pulse);
+                beaconGo.transform.localScale = new Vector3(Mathf.Lerp(2.4f, 0.9f, t), 12.0f, 1f);
+            }
+            if (skyElapsed > 1.8f && UnityEngine.Random.value < 0.25f)
+            {
+                JuiceManager.Shake(0.14f);
+            }
+            yield return null;
+        }
+
+        if (beaconGo != null) Destroy(beaconGo);
+
+        // === STAGE 4: SKY-DIVE DESCENT & INTERACTIVE BUTTON-MASH CLASH ===
+        // Switch to MDFP_Anim2 LAST sprite facing straight down!
+        _inClashPose = true;
+        if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("FP_Clash"))
+            customSpriteAnimator.Play("FP_Clash", forceRestart: true);
+
+        bool clashWon = false;
+        while (!clashWon)
+        {
+            if (_playerHealth == null || _playerHealth.isDead)
+            {
+                CleanupPhase3Cutscene();
+                yield break;
+            }
+
+            // Plunge straight down from sky onto the courier's raised cyber-blade!
+            Vector3 diveStart = new Vector3(arenaMidX, floorY + 14.5f, 0f);
+            Vector3 clashMeetPos = new Vector3(arenaMidX, floorY + 2.35f, 0f);
+            transform.position = diveStart;
+            AudioManager.Play("sfx_dash", 1.0f, 0.55f);
+
+            float diveT = 0f;
+            const float diveDur = 0.36f;
+            while (diveT < diveDur)
+            {
+                diveT += Time.deltaTime;
+                float k = Mathf.Clamp01(diveT / diveDur);
+                transform.position = Vector3.Lerp(diveStart, clashMeetPos, k * k);
+                if (bodyRenderer != null)
+                    SpriteAfterimageGhost.Spawn(bodyRenderer, new Color(1f, 0.15f, 0.38f, 0.55f), 0.18f, -1);
+                yield return null;
+            }
+            transform.position = clashMeetPos;
+
+            // Impact lock!
+            if (playerAnim != null) playerAnim.SetCutsceneOverride("AttackAir", 1f);
+            JuiceManager.Hitstop(0.08f);
+            JuiceManager.Shake(0.65f);
+            JuiceManager.ZoomPunch(-0.42f);
+            JuiceManager.TriggerImpactFlash(new Color(1f, 0.95f, 0.85f, 0.30f), 0.10f);
+            JuiceManager.SpawnHitRing(clashPlayerPos + Vector3.up * 0.8f, Color.white, 0.45f, 4.4f, 0.30f);
+            JuiceManager.SpawnHitSlashCross(clashPlayerPos + Vector3.up * 0.8f, 0f, new Color(0.35f, 0.98f, 1f, 1f), 1.65f);
+            AudioManager.PlayParry();
+
+            if (_clashUI == null) _clashUI = BossFinalClashUI.Create();
+
+            float progress = 0.38f;
+            float clashTime = 0f;
+            float clashSparkTimer = 0f;
+            int mashCount = 0;
+
+            while (progress > 0f && progress < 1f)
+            {
+                if (_playerHealth == null || _playerHealth.isDead)
+                {
+                    CleanupPhase3Cutscene();
+                    yield break;
+                }
+
+                float dt = Time.unscaledDeltaTime;
+                clashTime += dt;
+
+                // Boss steadily presses downward (slightly escalating tension)
+                float bossPressure = 0.135f + Mathf.Min(0.06f, clashTime * 0.008f);
+                progress -= bossPressure * dt;
+
+                // Detect ANY attack / jump / mouse click / action button mash!
+                var inp = InputManager.Instance;
+                bool mashed = Input.GetMouseButtonDown(0)
+                    || Input.GetKeyDown(KeyCode.Space)
+                    || Input.GetKeyDown(KeyCode.J)
+                    || Input.GetKeyDown(KeyCode.Z)
+                    || Input.GetKeyDown(KeyCode.X)
+                    || Input.GetKeyDown(KeyCode.K)
+                    || Input.GetKeyDown(KeyCode.Return);
+                if (inp != null)
+                {
+                    if (inp.attackPressed) { inp.ConsumeAttack(); mashed = true; }
+                    if (inp.jumpPressed) { inp.ConsumeJump(); mashed = true; }
+                }
+
+                if (mashed)
+                {
+                    mashCount++;
+                    progress += 0.078f;
+                    _squashScale = new Vector2(1.16f, 0.86f);
+                    HitFlashHelper.TriggerWhiteFlash(this, bodyRenderer, 0.05f);
+                    JuiceManager.Shake(0.16f);
+                    JuiceManager.ZoomPunch(-0.10f);
+                    Vector3 sparkPoint = clashPlayerPos + Vector3.up * 0.95f;
+                    JuiceManager.SpawnHitSlashCross(sparkPoint, UnityEngine.Random.Range(-40f, 40f), new Color(0.35f, 0.98f, 1f, 1f), 1.15f);
+                    JuiceManager.SpawnImpactSparks(sparkPoint, new Color(0.45f, 0.98f, 1f, 1f), 0f);
+                    AudioManager.PlayHitImpactCombo(mashCount % 3, false);
+                }
+
+                progress = Mathf.Clamp01(progress);
+
+                // Boss physically pushed HIGHER as courier overpowers, pressed LOWER as boss dominates!
+                float targetBossY = Mathf.Lerp(floorY + 1.45f, floorY + 3.65f, progress);
+                float jitterX = UnityEngine.Random.Range(-0.10f, 0.10f);
+                transform.position = new Vector3(arenaMidX + jitterX, targetBossY, 0f);
+                if (_playerController != null)
+                {
+                    _playerController.transform.position = clashPlayerPos + new Vector3(UnityEngine.Random.Range(-0.04f, 0.04f), 0f, 0f);
+                    if (playerRb != null) playerRb.linearVelocity = Vector2.zero;
+                }
+
+                clashSparkTimer -= dt;
+                if (clashSparkTimer <= 0f)
+                {
+                    clashSparkTimer = 0.08f;
+                    Vector3 sparkPoint = clashPlayerPos + Vector3.up * 0.95f;
+                    JuiceManager.SpawnImpactSparks(sparkPoint, new Color(1f, 0.25f, 0.42f, 1f), 0f);
+                    JuiceManager.SpawnImpactSparks(sparkPoint, new Color(0.25f, 0.98f, 1f, 1f), 0f);
+                }
+
+                if (_clashUI != null) _clashUI.SetProgress(progress, mashed);
+
+                // Mirror clash progress onto boss HP bar so HUD visually drains as player pushes back!
+                _hitPoints = Mathf.Max(1, Mathf.CeilToInt((1f - progress) * maxHitPoints));
+
+                yield return null;
+            }
+
+            if (progress >= 1f)
+            {
+                clashWon = true;
+            }
+            else
+            {
+                // Player overpowered by boss: heavy knockback blow, then retry clash if courier survived!
+                if (_clashUI != null) _clashUI.SetHeadline("OVERWHELMED!! BRACE FOR IMPACT!", new Color(1f, 0.22f, 0.28f, 1f));
+                JuiceManager.Shake(0.65f);
+                JuiceManager.TriggerDamageGlitch(0.20f);
+                if (_playerHealth != null)
+                    _playerHealth.TakeDamage(42f, PlayerHealth.DamageType.TTLDamage);
+                if (_playerHealth == null || _playerHealth.isDead)
+                {
+                    CleanupPhase3Cutscene();
+                    yield break;
+                }
+                yield return new WaitForSeconds(0.9f);
+                if (_clashUI != null) _clashUI.SetHeadline("[ MASH ATTACK / CLICK / SPACE TO OVERPOWER! ]", Color.white);
+            }
+        }
+
+        // === CLASH VICTORY SHATTER FINISHER ===
+        if (_clashUI != null)
+        {
+            _clashUI.SetProgress(1f, true);
+            _clashUI.SetHeadline("SYSTEM PURGED // OVERWRITE SHATTERED!", new Color(0.25f, 1f, 0.92f, 1f));
+        }
+
+        _hitPoints = 0;
+        JuiceManager.SlowMo(0.18f, 0.48f);
+        JuiceManager.ZoomPunch(-0.68f);
+        JuiceManager.Shake(0.85f);
+        JuiceManager.TriggerImpactFlash(new Color(0.35f, 1f, 0.96f, 0.42f), 0.18f);
+        JuiceManager.SpawnHitRing(HitTransform.position, new Color(0.25f, 1f, 0.95f, 1f), 0.55f, 6.2f, 0.45f);
+        JuiceManager.SpawnHitRing(HitTransform.position, Color.white, 0.35f, 4.2f, 0.32f);
+        JuiceManager.SpawnHitSlashCross(HitTransform.position, 45f, new Color(0.35f, 1f, 0.96f, 1f), 2.2f);
+        JuiceManager.SpawnDirectionalDebris(HitTransform.position, 1f, new Color(1f, 0.2f, 0.42f, 1f), 10);
+        JuiceManager.SpawnDirectionalDebris(HitTransform.position, -1f, new Color(0.25f, 0.98f, 1f, 1f), 10);
+        AudioManager.PlayParry();
+        AudioManager.Play("sfx_explosion", 1.0f, 0.72f);
+
+        // Launch shattered boss skyward briefly before exploding cleanly
+        float blastT = 0f;
+        Vector3 blastStart = transform.position;
+        while (blastT < 0.55f)
+        {
+            blastT += Time.unscaledDeltaTime;
+            transform.position = blastStart + Vector3.up * (blastT * 6.5f);
+            yield return null;
+        }
+
+        CleanupPhase3Cutscene();
+        StartCoroutine(DefeatRoutine());
     }
 
     private void ApplyPhaseVisuals(int phase)
@@ -1502,17 +2279,27 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         if (visualRoot != null)
         {
             float baseScale = Mathf.Max(0.5f, visualScale) * customScaleMult;
+            if (_inClashPose) baseScale *= 1.35f; // Towering final clash presence
             float breathe = _state == BossState.Stalk && Mathf.Abs(_rb.linearVelocity.x) < 0.2f
                 ? 1f + 0.03f * Mathf.Sin(Time.time * 4f)
                 : 1f;
-            visualRoot.localScale = new Vector3(_facing * _squashScale.x * baseScale, _squashScale.y * breathe * baseScale, 1f);
+            float scaleXSign = _inClashPose ? 1f : _facing;
+            visualRoot.localScale = new Vector3(scaleXSign * _squashScale.x * baseScale, _squashScale.y * breathe * baseScale, 1f);
+            visualRoot.localRotation = Quaternion.identity;
 
-            // Auto-align bottom of Center-pivoted custom sprites (e.g. MyDoom Boss frames) flush with arena floor!
+            // Auto-align bottom of Center-pivoted custom sprites flush with arena floor (centered during aerial clash!)
             if (hasCustomArt && bodyRenderer != null && bodyRenderer.sprite != null)
             {
-                float bottomLocalY = -bodyRenderer.sprite.bounds.min.y * baseScale * _squashScale.y;
-                float extraY = customSpriteAnimator != null ? customSpriteAnimator.visualOffset.y : 0f;
-                visualRoot.localPosition = new Vector3(0f, Mathf.Max(0f, bottomLocalY) + extraY, 0f);
+                if (_inClashPose)
+                {
+                    visualRoot.localPosition = Vector3.zero;
+                }
+                else
+                {
+                    float bottomLocalY = -bodyRenderer.sprite.bounds.min.y * baseScale * _squashScale.y;
+                    float extraY = customSpriteAnimator != null ? customSpriteAnimator.visualOffset.y : 0f;
+                    visualRoot.localPosition = new Vector3(0f, Mathf.Max(0f, bottomLocalY) + extraY, 0f);
+                }
             }
         }
 
@@ -1523,17 +2310,27 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             else if (_state == BossState.Exhausted) bodyRenderer.color = new Color(0.65f, 0.78f, 0.95f, 1f);
             else bodyRenderer.color = hasCustomArt ? Color.white : _baseArmorTint;
 
-            // VisualRoot.localScale.x already flips facing; MyDoom Phase 3 eldritch sprites face LEFT so invert on Phase 3
+            // VisualRoot.localScale.x already mirrors facing:
+            // - Phase 1 Attack1 cleave art faces opposite direction -> invert flipX during WindupCleave/AttackCleave!
+            // - Phase 3 eldritch scream art (MDFP_Anim1) faces LEFT -> invert flipX during Phase 3 scream!
+            // - Phase 3 clash sprite (MDFP_Anim2 last frame) is symmetrical facing straight DOWN -> no flip!
             if (hasCustomArt)
             {
                 bool flip = customSpriteAnimator.invertFacing;
-                if (_usingMyDoomSprites && _phase >= 3) flip = !flip;
+                if (_usingMyDoomSprites)
+                {
+                    if (_state == BossState.WindupCleave || _state == BossState.AttackCleave)
+                        flip = !flip;
+                    else if (_phase >= 3 && !_inClashPose)
+                        flip = !flip;
+                }
                 bodyRenderer.flipX = flip;
             }
         }
 
         if (_auraRenderer != null)
         {
+            _auraRenderer.enabled = !_cutsceneDrivingPosition;
             float pulse = 0.9f + 0.14f * Mathf.Sin(Time.time * (_phase >= 3 ? 11f : 5f));
             _auraRenderer.transform.localScale = new Vector3(1.85f * pulse, 0.42f * pulse, 1f);
         }
@@ -1572,6 +2369,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
     private void OnDestroy()
     {
+        CleanupPhase3Cutscene();
+        BossFloorSpike.ClearAll();
+        BossHomingMissile.ClearAll();
         BossTracker.ClearIfSame(this);
     }
 

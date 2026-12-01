@@ -41,8 +41,10 @@ public class AudioManager : MonoBehaviour
     private AudioLowPassFilter _bgmFilter;
     private Coroutine _bgmCrossfade;
     private Coroutine _filterLerp;
+    private Coroutine _overdriveLerp;
     private float _targetBgmVolume = 0.55f;
     private bool _isMuffled;
+    private bool _isOverdrive;
     private AudioClip _silentDummyClip;
 
     private static bool _isQuitting;
@@ -501,6 +503,9 @@ public class AudioManager : MonoBehaviour
     {
         if (CurrentBGMTrack == track && _bgmSource != null && _bgmSource.isPlaying) return;
         CurrentBGMTrack = track;
+        _isOverdrive = false;
+        if (_overdriveLerp != null) { StopCoroutine(_overdriveLerp); _overdriveLerp = null; }
+        if (_bgmSource != null) _bgmSource.pitch = 1f;
 
         string clipName = ResolveClipName(track);
         AudioClip nextClip = clipName != null ? GetClip(clipName) : null;
@@ -587,6 +592,44 @@ public class AudioManager : MonoBehaviour
         _bgmFilter.cutoffFrequency = targetFreq;
         if (_bgmSource != null) _bgmSource.volume = targetVol;
         _filterLerp = null;
+    }
+
+    /// <summary>
+    /// Transitions the active boss BGM into an intense overdrive tempo/volume for Phase 3 climax,
+    /// or restores normal pitch cleanly on defeat/retry.
+    /// </summary>
+    public static void SetBGMOverdrive(bool active, float targetPitch = 1.22f, float fadeDuration = 1.6f)
+    {
+        Ensure()?.ApplyBGMOverdrive(active, targetPitch, fadeDuration);
+    }
+
+    public void ApplyBGMOverdrive(bool active, float targetPitch, float fadeDuration)
+    {
+        _isOverdrive = active;
+        if (_bgmSource == null) return;
+        if (_overdriveLerp != null) StopCoroutine(_overdriveLerp);
+        float goalPitch = active ? Mathf.Clamp(targetPitch, 1.02f, 1.38f) : 1.0f;
+        float goalVol = active ? Mathf.Min(1f, _targetBgmVolume * 1.24f) : (_isMuffled ? _targetBgmVolume * 0.55f : _targetBgmVolume);
+        _overdriveLerp = StartCoroutine(OverdriveLerpRoutine(goalPitch, goalVol, Mathf.Max(0.15f, fadeDuration)));
+    }
+
+    private IEnumerator OverdriveLerpRoutine(float targetPitch, float targetVol, float duration)
+    {
+        if (_bgmSource == null) yield break;
+        float startPitch = _bgmSource.pitch;
+        float startVol = _bgmSource.volume;
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            float t = Mathf.Clamp01(elapsed / duration);
+            _bgmSource.pitch = Mathf.Lerp(startPitch, targetPitch, t);
+            _bgmSource.volume = Mathf.Lerp(startVol, targetVol, t);
+            yield return null;
+        }
+        _bgmSource.pitch = targetPitch;
+        _bgmSource.volume = targetVol;
+        _overdriveLerp = null;
     }
 
     // -------------------------------------------------------------------------
