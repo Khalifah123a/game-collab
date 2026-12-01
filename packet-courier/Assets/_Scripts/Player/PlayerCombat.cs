@@ -23,6 +23,15 @@ public class PlayerCombat : MonoBehaviour
     private SpriteRenderer _slashSpriteRenderer;
     private Transform _slashTransform;
 
+    // Combat feel: input buffering, 3-hit alternating combo rhythm, and aerial down-pogo
+    private float _attackBufferTimer;
+    private int _comboStep;
+    private float _comboResetTimer;
+    private bool _isDownSlash;
+    private bool _pogoAppliedThisSwing;
+    private const float AttackBufferWindow = 0.14f;
+    private const float ComboWindow = 0.68f;
+
     private float _parryUntil;
     private float _shootCooldownTimer;
     private SpriteRenderer _parryShieldRenderer;
@@ -41,6 +50,24 @@ public class PlayerCombat : MonoBehaviour
         _slashSpriteRenderer.sortingOrder = 30;
         _slashSpriteRenderer.enabled = false;
 
+        // Crisp neon blade-edge LineRenderer trail (enhances visual readability & satisfies slash renderer checks)
+        var trailGo = new GameObject("CyberSlashTrail", typeof(LineRenderer));
+        trailGo.transform.SetParent(transform, false);
+        slash = trailGo.GetComponent<LineRenderer>();
+        slash.useWorldSpace = false;
+        slash.positionCount = 7;
+        slash.startWidth = 0.06f;
+        slash.endWidth = 0.24f;
+        slash.numCapVertices = 3;
+        slash.sortingOrder = 31;
+        var shader = Shader.Find("Sprites/Default");
+        if (shader != null)
+        {
+            slashMaterial = new Material(shader);
+            slash.material = slashMaterial;
+        }
+        slash.enabled = false;
+
         var shieldGo = new GameObject("ParryShieldVisual", typeof(SpriteRenderer));
         shieldGo.transform.SetParent(transform, false);
         _parryShieldRenderer = shieldGo.GetComponent<SpriteRenderer>();
@@ -56,9 +83,37 @@ public class PlayerCombat : MonoBehaviour
         elapsed = 0;
         facing = player.FacingDir;
         struck.Clear();
+        _pogoAppliedThisSwing = false;
+
+        // Advance 3-hit alternating combo rhythm (0 -> 1 -> 2 -> 0)
+        if (_comboResetTimer > 0f)
+        {
+            _comboStep = (_comboStep + 1) % 3;
+        }
+        else
+        {
+            _comboStep = 0;
+        }
+        _comboResetTimer = ComboWindow;
+
+        // Mid-air Down-Pogo detection when holding Down while airborne
+        var inp = InputManager.Instance;
+        bool holdingDown = (inp != null && inp.moveInput.y < -0.5f) || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow);
+        _isDownSlash = !player.isGrounded && holdingDown;
+
         if (player.isGrounded)
         {
-            player.AddAttackImpulse(new Vector2(facing * 1.5f, 0f));
+            float lunge = _comboStep == 2 ? 2.6f : 1.75f;
+            player.AddAttackImpulse(new Vector2(facing * lunge, 0f));
+        }
+        else if (!_isDownSlash)
+        {
+            // Brief aerial hang so mid-air blade combat feels crisp and responsive
+            var prb = player.GetComponent<Rigidbody2D>();
+            if (prb != null && prb.linearVelocity.y < 1.8f)
+            {
+                prb.linearVelocity = new Vector2(prb.linearVelocity.x, Mathf.Max(prb.linearVelocity.y, 1.8f));
+            }
         }
         player.GetComponent<PlayerAnimator>()?.NotifyAttack();
         AudioManager.PlayAttack();
@@ -132,10 +187,12 @@ public class PlayerCombat : MonoBehaviour
         health.ttlCurrent = Mathf.Min(health.ttlMax, health.ttlCurrent + 12f);
         player.GetComponent<PlayerStamina>()?.AddStamina(25f);
 
-        // Spawn visual shockwave burst
+        // Spawn visual shockwave burst + crisp floating feedback
         SpawnParryCounterBurst(center);
+        JuiceManager.SpawnHitRing(center, new Color(0.25f, 1f, 0.92f, 0.95f), 0.45f, 3.4f, 0.26f);
+        JuiceManager.SpawnDamageNumber(center + Vector2.up * 0.4f, "PARRY!", new Color(0.3f, 1f, 0.92f, 1f), 1.35f);
         AudioManager.PlayParry();
-        JuiceManager.Hitstop(0.06f);
+        JuiceManager.Hitstop(0.065f);
         JuiceManager.Shake(0.45f);
     }
 
@@ -156,11 +213,29 @@ public class PlayerCombat : MonoBehaviour
 
     private void Update()
     {
+        if (_comboResetTimer > 0f && !IsAttacking)
+            _comboResetTimer = Mathf.Max(0f, _comboResetTimer - Time.deltaTime);
+        if (_attackBufferTimer > 0f)
+            _attackBufferTimer = Mathf.Max(0f, _attackBufferTimer - Time.deltaTime);
+
         var input = InputManager.Instance;
         if (input && input.attackPressed)
         {
             input.ConsumeAttack();
-            if (!EventSystem.current || !EventSystem.current.IsPointerOverGameObject()) TryAttack();
+            if (!EventSystem.current || !EventSystem.current.IsPointerOverGameObject())
+            {
+                if (!TryAttack())
+                {
+                    _attackBufferTimer = AttackBufferWindow;
+                }
+            }
+        }
+        else if (_attackBufferTimer > 0f && !IsAttacking)
+        {
+            if (TryAttack())
+            {
+                _attackBufferTimer = 0f;
+            }
         }
 
         // Key F or RMB for Cyber Blaster
@@ -204,12 +279,21 @@ public class PlayerCombat : MonoBehaviour
         elapsed += Time.deltaTime;
         bool active = elapsed >= windup && elapsed < windup + activeTime;
         if (_slashSpriteRenderer != null) _slashSpriteRenderer.enabled = active;
+        if (slash != null) slash.enabled = active;
         if (active)
         {
-            float curReach = GetReach();
+            float baseReach = GetReach();
+            float curReach = _comboStep == 2 && !_isDownSlash ? baseReach * 1.12f : baseReach;
             DrawSlash((elapsed - windup) / activeTime, curReach);
-            Vector2 center = (Vector2)transform.position + new Vector2(facing * (curReach * 0.5f), 0.08f);
-            foreach (var collider in Physics2D.OverlapBoxAll(center, new Vector2(curReach, 1.15f), 0))
+
+            Vector2 center = _isDownSlash
+                ? (Vector2)transform.position + new Vector2(facing * 0.12f, -(curReach * 0.56f))
+                : (Vector2)transform.position + new Vector2(facing * (curReach * 0.52f), 0.08f);
+            Vector2 boxSize = _isDownSlash
+                ? new Vector2(1.45f, curReach + 0.2f)
+                : new Vector2(curReach + 0.15f, 1.38f);
+
+            foreach (var collider in Physics2D.OverlapBoxAll(center, boxSize, 0))
             {
                 var enemy = collider.GetComponentInParent(typeof(IEnemyDamageable)) as IEnemyDamageable;
                 if (enemy == null || enemy.IsDead || struck.Contains(enemy) || IsObstructed(enemy)) continue;
@@ -218,33 +302,57 @@ public class PlayerCombat : MonoBehaviour
                 {
                     Vector3 hitPos = (enemy.HitTransform != null) ? enemy.HitTransform.position : (Vector3)center;
                     bool wasDead = enemy.IsDead;
-                    enemy.TakeHit(GetDamage());
+                    int dealt = GetDamage();
+                    enemy.TakeHit(dealt);
                     bool isDeadNow = enemy.IsDead;
+                    bool isFinisher = (_comboStep == 2 && !_isDownSlash);
 
                     if (!wasDead && isDeadNow)
                     {
                         JuiceManager.Hitstop(0.075f);
-                        JuiceManager.Shake(0.26f);
-                        JuiceManager.PunchCamera(new Vector2(facing, 0.15f), 0.18f);
+                        JuiceManager.Shake(0.28f);
+                        JuiceManager.PunchCamera(new Vector2(facing, _isDownSlash ? -0.35f : 0.18f), 0.20f);
+                        JuiceManager.SpawnHitRing(hitPos, new Color(1f, 0.42f, 0.32f, 0.95f), 0.35f, 2.2f, 0.22f);
+                        JuiceManager.SpawnDamageNumber(hitPos, $"-{dealt}", new Color(1f, 0.85f, 0.25f, 1f), 1.25f);
+                    }
+                    else if (isFinisher)
+                    {
+                        JuiceManager.Hitstop(0.056f);
+                        JuiceManager.Shake(0.19f);
+                        JuiceManager.PunchCamera(new Vector2(facing, 0.12f), 0.14f);
+                        JuiceManager.SpawnHitRing(hitPos, new Color(1f, 0.9f, 0.35f, 0.9f), 0.30f, 1.85f, 0.18f);
+                        JuiceManager.SpawnDamageNumber(hitPos, $"-{dealt}!", new Color(1f, 0.92f, 0.35f, 1f), 1.15f);
                     }
                     else
                     {
-                        JuiceManager.Hitstop(0.045f);
+                        JuiceManager.Hitstop(0.042f);
                         JuiceManager.Shake(0.14f);
-                        JuiceManager.PunchCamera(new Vector2(facing, 0.08f), 0.11f);
+                        JuiceManager.PunchCamera(new Vector2(facing, _isDownSlash ? -0.25f : 0.08f), 0.11f);
+                        JuiceManager.SpawnHitRing(hitPos, new Color(0.55f, 0.96f, 1f, 0.85f), 0.25f, 1.45f, 0.15f);
+                        JuiceManager.SpawnDamageNumber(hitPos, $"-{dealt}", new Color(0.85f, 0.98f, 1f, 1f), 1.0f);
                     }
 
-                    // Tactile melee recoil so blade impacts feel solid
+                    // Hollow-Knight style Down-Pogo bounce on mid-air downward strike, or tactile horizontal recoil
                     if (player != null)
                     {
                         var prb = player.GetComponent<Rigidbody2D>();
                         if (prb != null)
                         {
-                            prb.linearVelocity = new Vector2(-facing * 1.15f, prb.linearVelocity.y);
+                            if (_isDownSlash && !_pogoAppliedThisSwing)
+                            {
+                                _pogoAppliedThisSwing = true;
+                                prb.linearVelocity = new Vector2(prb.linearVelocity.x, 11.5f);
+                                player.airDashesLeft = Mathf.Max(player.airDashesLeft, 1);
+                            }
+                            else if (!_isDownSlash)
+                            {
+                                prb.linearVelocity = new Vector2(-facing * (isFinisher ? 1.55f : 1.1f), prb.linearVelocity.y);
+                            }
                         }
                     }
 
-                    JuiceManager.SpawnImpactSparks(hitPos, new Color(0.75f, 0.96f, 1f, 1f), facing);
+                    Color sparkCol = isFinisher ? new Color(1f, 0.92f, 0.45f, 1f) : new Color(0.75f, 0.96f, 1f, 1f);
+                    JuiceManager.SpawnImpactSparks(hitPos, sparkCol, _isDownSlash ? 0f : facing);
                     AudioManager.PlayHitImpact();
                 }
                 catch (System.Exception ex)
@@ -261,29 +369,87 @@ public class PlayerCombat : MonoBehaviour
         if (enemy == null || enemy.HitTransform == null) return false;
         Vector2 start = transform.position;
         Vector2 delta = (Vector2)enemy.HitTransform.position - start;
+        if (delta.sqrMagnitude < 0.001f) return false;
         foreach (var hit in Physics2D.RaycastAll(start, delta.normalized, delta.magnitude))
             if (!hit.collider.isTrigger && hit.collider.attachedRigidbody != player.GetComponent<Rigidbody2D>() &&
+                hit.collider.GetComponent<PlatformEffector2D>() == null &&
                 hit.collider.GetComponentInParent(typeof(IEnemyDamageable)) == null) return true;
         return false;
     }
 
     private void DrawSlash(float progress, float curReach)
     {
-        if (_slashSpriteRenderer == null) return;
-        _slashSpriteRenderer.enabled = true;
+        bool reverseArc = (_comboStep == 1 && !_isDownSlash);
+        bool isFinisher = (_comboStep == 2 && !_isDownSlash);
+        float p = Mathf.Clamp01(progress);
 
-        // Snappy cyber blade slash arc aligned with attack hitbox
-        float currentAngle = Mathf.Lerp(38f * facing, -38f * facing, progress);
+        Color startCol = isFinisher
+            ? new Color(1f, 0.95f, 0.55f, 0.98f)
+            : (reverseArc ? new Color(0.55f, 0.92f, 1f, 0.95f) : new Color(0.75f, 1f, 1f, 0.96f));
+        Color endCol = isFinisher
+            ? new Color(0.25f, 0.95f, 1f, 0.15f)
+            : new Color(0.1f, 0.92f, 1f, 0.12f);
+        Color curCol = Color.Lerp(startCol, endCol, p);
 
-        _slashTransform.localPosition = new Vector3(facing * 0.20f, 0.05f, 0f);
-        _slashTransform.localRotation = Quaternion.Euler(0f, 0f, currentAngle);
+        if (_slashSpriteRenderer != null)
+        {
+            _slashSpriteRenderer.enabled = true;
+            float punchScale = Mathf.Lerp(0.88f, isFinisher ? 1.30f : 1.16f, Mathf.Sin(p * Mathf.PI));
+            float reachScale = curReach / 1.35f;
 
-        float punchScale = Mathf.Lerp(0.85f, 1.15f, Mathf.Sin(progress * Mathf.PI));
-        float reachScale = curReach / 1.35f;
-        _slashTransform.localScale = new Vector3(facing * reachScale * punchScale, reachScale * punchScale, 1f);
+            if (_isDownSlash)
+            {
+                float currentAngle = Mathf.Lerp(-52f, -128f, p);
+                _slashTransform.localPosition = new Vector3(facing * 0.08f, -0.35f, 0f);
+                _slashTransform.localRotation = Quaternion.Euler(0f, 0f, currentAngle);
+                _slashTransform.localScale = new Vector3(reachScale * punchScale, reachScale * punchScale, 1f);
+            }
+            else
+            {
+                float a0 = reverseArc ? -46f * facing : 46f * facing;
+                float a1 = reverseArc ? 48f * facing : -48f * facing;
+                float currentAngle = Mathf.Lerp(a0, a1, p);
+                _slashTransform.localPosition = new Vector3(facing * 0.24f, 0.06f, 0f);
+                _slashTransform.localRotation = Quaternion.Euler(0f, 0f, currentAngle);
+                _slashTransform.localScale = new Vector3(facing * reachScale * punchScale, (reverseArc ? -1f : 1f) * reachScale * punchScale, 1f);
+            }
+            _slashSpriteRenderer.color = curCol;
+        }
 
-        Color col = Color.Lerp(new Color(0.7f, 1f, 1f, 0.95f), new Color(0.1f, 0.95f, 1f, 0.1f), progress);
-        _slashSpriteRenderer.color = col;
+        if (slash != null)
+        {
+            slash.enabled = true;
+            slash.startColor = new Color(curCol.r, curCol.g, curCol.b, curCol.a * 0.15f);
+            slash.endColor = new Color(1f, 1f, 1f, curCol.a * 0.95f);
+            slash.endWidth = isFinisher ? 0.30f : 0.22f;
+
+            int pts = slash.positionCount;
+            float radius = curReach * 0.92f;
+            float sweepEnd = Mathf.Lerp(0.15f, 1.0f, p);
+            float sweepStart = Mathf.Max(0f, sweepEnd - 0.58f);
+
+            for (int i = 0; i < pts; i++)
+            {
+                float t = Mathf.Lerp(sweepStart, sweepEnd, (float)i / Mathf.Max(1, pts - 1));
+                float deg;
+                Vector3 origin;
+                if (_isDownSlash)
+                {
+                    deg = Mathf.Lerp(-28f, -152f, t);
+                    origin = new Vector3(facing * 0.08f, -0.15f, -0.05f);
+                }
+                else
+                {
+                    float startDeg = reverseArc ? -62f : 62f;
+                    float endDeg = reverseArc ? 62f : -62f;
+                    deg = Mathf.Lerp(startDeg, endDeg, t);
+                    if (facing < 0f) deg = 180f - deg;
+                    origin = new Vector3(facing * 0.12f, 0.08f, -0.05f);
+                }
+                float rad = deg * Mathf.Deg2Rad;
+                slash.SetPosition(i, origin + new Vector3(Mathf.Cos(rad) * radius, Mathf.Sin(rad) * radius * 0.78f, 0f));
+            }
+        }
     }
 
     public void CancelAttack()

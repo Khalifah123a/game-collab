@@ -437,6 +437,77 @@ public class JuiceManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Expanding neon impact ring at melee strike / kill / parry impact points.
+    /// </summary>
+    public static void SpawnHitRing(Vector3 pos, Color? color = null, float startScale = 0.28f, float endScale = 1.65f, float duration = 0.18f)
+    {
+        var go = new GameObject("HitImpactRing");
+        go.transform.position = pos;
+        go.transform.localScale = Vector3.one * startScale;
+
+        var sr = go.AddComponent<SpriteRenderer>();
+        sr.sprite = GetRingSprite();
+        sr.color = color ?? new Color(0.55f, 0.96f, 1f, 0.9f);
+        sr.sortingOrder = 52;
+
+        var fx = go.AddComponent<CombatRingFX>();
+        fx.duration = Mathf.Max(0.06f, duration);
+        fx.startScale = startScale;
+        fx.endScale = endScale;
+    }
+
+    /// <summary>
+    /// Crisp floating combat text popup (damage numbers, CRIT, PARRY, BREAK).
+    /// </summary>
+    public static void SpawnDamageNumber(Vector3 pos, string text, Color? color = null, float scale = 1.0f)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var go = new GameObject("DamagePopup");
+        go.transform.position = pos + new Vector3(Random.Range(-0.22f, 0.22f), 0.55f, -0.1f);
+
+        var tm = go.AddComponent<TextMesh>();
+        tm.text = text;
+        tm.fontSize = 44;
+        tm.characterSize = 0.068f * Mathf.Clamp(scale, 0.7f, 1.8f);
+        tm.anchor = TextAnchor.MiddleCenter;
+        tm.alignment = TextAlignment.Center;
+        tm.fontStyle = FontStyle.Bold;
+        tm.color = color ?? new Color(1f, 0.95f, 0.4f, 1f);
+
+        var mr = go.GetComponent<MeshRenderer>();
+        if (mr != null) mr.sortingOrder = 60;
+
+        var fx = go.AddComponent<DamagePopupFX>();
+        fx.velocity = new Vector2(Random.Range(-0.9f, 0.9f), Random.Range(2.4f, 3.2f));
+        fx.duration = 0.46f;
+    }
+
+    private static Sprite _ringSprite;
+    private static Sprite GetRingSprite()
+    {
+        if (_ringSprite != null) return _ringSprite;
+        const int sz = 32;
+        var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point,
+            wrapMode = TextureWrapMode.Clamp
+        };
+        float c = (sz - 1) * 0.5f;
+        for (int y = 0; y < sz; y++)
+        {
+            for (int x = 0; x < sz; x++)
+            {
+                float d = Vector2.Distance(new Vector2(x, y), new Vector2(c, c)) / c;
+                float a = (d >= 0.72f && d <= 0.98f) ? 1f : 0f;
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        }
+        tex.Apply();
+        _ringSprite = Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), 24f);
+        return _ringSprite;
+    }
+
     private static Sprite _sparkSprite;
     private static Sprite GetSparkSprite()
     {
@@ -532,5 +603,73 @@ public class SparkMover : MonoBehaviour
         {
             JuiceManager.ReturnSparkToPool(this);
         }
+    }
+}
+
+public class CombatRingFX : MonoBehaviour
+{
+    public float duration = 0.18f;
+    public float startScale = 0.28f;
+    public float endScale = 1.65f;
+    private float _timer;
+    private SpriteRenderer _sr;
+    private Color _initColor;
+
+    private void Awake()
+    {
+        _sr = GetComponent<SpriteRenderer>();
+        if (_sr != null) _initColor = _sr.color;
+    }
+
+    private void Update()
+    {
+        _timer += Time.unscaledDeltaTime;
+        float t = Mathf.Clamp01(_timer / Mathf.Max(0.05f, duration));
+        float eased = 1f - (1f - t) * (1f - t);
+        float s = Mathf.Lerp(startScale, endScale, eased);
+        transform.localScale = new Vector3(s, s, 1f);
+        if (_sr != null)
+        {
+            Color c = _initColor;
+            c.a = Mathf.Lerp(_initColor.a, 0f, t);
+            _sr.color = c;
+        }
+        if (t >= 1f) Destroy(gameObject);
+    }
+}
+
+public class DamagePopupFX : MonoBehaviour
+{
+    public Vector2 velocity = new Vector2(0f, 2.8f);
+    public float duration = 0.46f;
+    private float _timer;
+    private TextMesh _tm;
+    private Color _initColor;
+    private Vector3 _baseScale;
+
+    private void Awake()
+    {
+        _tm = GetComponent<TextMesh>();
+        if (_tm != null) _initColor = _tm.color;
+        _baseScale = transform.localScale;
+    }
+
+    private void Update()
+    {
+        _timer += Time.unscaledDeltaTime;
+        float t = Mathf.Clamp01(_timer / Mathf.Max(0.05f, duration));
+        transform.position += (Vector3)(velocity * Time.unscaledDeltaTime);
+        velocity.y -= 4.2f * Time.unscaledDeltaTime;
+
+        float punch = t < 0.2f ? Mathf.Lerp(1.35f, 1.0f, t / 0.2f) : Mathf.Lerp(1.0f, 0.85f, (t - 0.2f) / 0.8f);
+        transform.localScale = _baseScale * punch;
+
+        if (_tm != null)
+        {
+            Color c = _initColor;
+            c.a = t < 0.55f ? 1f : Mathf.Lerp(1f, 0f, (t - 0.55f) / 0.45f);
+            _tm.color = c;
+        }
+        if (t >= 1f) Destroy(gameObject);
     }
 }

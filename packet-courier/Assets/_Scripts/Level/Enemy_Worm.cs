@@ -46,6 +46,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
     private float lostSight;
     private float _flashTimer;
     private float _contactDamageTimer;
+    private float _turnCooldown;
     private Vector3 _baseScale = Vector3.one;
     private Vector2 _squash = Vector2.one;
     private SpriteRenderer _biteTelegraph;
@@ -244,15 +245,15 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
         if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
         {
-            var idleFrames = Resources.LoadAll<Sprite>("EnemySprites/Worm.Enemy/WormEnemy_Idle");
-            var chaseFrames = Resources.LoadAll<Sprite>("EnemySprites/Worm.Enemy/WormEnemy_Chase");
+            var idleFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Worm.Enemy/WormEnemy_Idle");
+            var chaseFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Worm.Enemy/WormEnemy_Chase");
 
             if (idleFrames != null && idleFrames.Length > 0)
             {
                 customSpriteAnimator.defaultSprite = idleFrames[0];
                 customSpriteAnimator.invertFacing = true; // WormEnemy pixel-art head faces LEFT by default
                 customSpriteAnimator.AddState("Idle", idleFrames, 6f, true);
-                customSpriteAnimator.AddState("Walk", (chaseFrames != null && chaseFrames.Length > 0) ? chaseFrames : idleFrames, 9f, true);
+                customSpriteAnimator.AddState("Walk", (chaseFrames != null && chaseFrames.Length > 0) ? chaseFrames : idleFrames, 10f, true);
                 if (chaseFrames != null && chaseFrames.Length > 0)
                 {
                     customSpriteAnimator.AddState("Chase", chaseFrames, 14f, true);
@@ -282,11 +283,47 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         }
     }
 
+    private bool HasGroundAt(Vector2 checkOrigin, float checkDist)
+    {
+        foreach (var groundHit in Physics2D.RaycastAll(checkOrigin, Vector2.down, checkDist))
+        {
+            if (groundHit.collider != null && !groundHit.collider.isTrigger
+                && groundHit.collider.gameObject != gameObject
+                && !groundHit.collider.transform.IsChildOf(transform)
+                && groundHit.collider.GetComponentInParent<PlayerController>() == null
+                && groundHit.collider.GetComponentInParent<IEnemyDamageable>() == null
+                && groundHit.normal.y > 0.5f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool IsWallAhead(float dir)
+    {
+        foreach (var wall in Physics2D.RaycastAll(body.position + Vector2.up * 0.25f, Vector2.right * dir, 0.72f))
+        {
+            if (wall.collider != null && !wall.collider.isTrigger
+                && wall.collider.gameObject != gameObject
+                && !wall.collider.transform.IsChildOf(transform)
+                && wall.collider.GetComponentInParent<PlayerController>() == null
+                && wall.collider.GetComponentInParent<IEnemyDamageable>() == null
+                && wall.collider.GetComponent<PlatformEffector2D>() == null
+                && Mathf.Abs(wall.normal.x) > 0.65f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void FixedUpdate()
     {
         if (currentState == State.Dead) return;
         _flashTimer -= Time.fixedDeltaTime;
         _contactDamageTimer -= Time.fixedDeltaTime;
+        if (_turnCooldown > 0f) _turnCooldown -= Time.fixedDeltaTime;
         if (body != null && body.bodyType != RigidbodyType2D.Kinematic)
         {
             body.bodyType = RigidbodyType2D.Kinematic;
@@ -303,15 +340,14 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
             if (groundY.HasValue)
             {
                 float targetY = groundY.Value + halfHeight;
-                if (body.position.y <= targetY + 0.03f && vy <= 0f)
+                if (body.position.y <= targetY + 0.04f && vy <= 0f)
                 {
-                    body.position = new Vector2(body.position.x, targetY);
-                    vy = 0f;
+                    vy = Mathf.Clamp((targetY - body.position.y) * 18f, -10f, 10f);
                 }
             }
             body.linearVelocity = new Vector2(vx, vy);
             if (_biteTelegraph != null) _biteTelegraph.gameObject.SetActive(false);
-            if (timer <= 0) { currentState = State.Recovery; timer = 0.15f; }
+            if (timer <= 0) { currentState = State.Recovery; timer = 0.14f; }
             return;
         }
 
@@ -324,12 +360,15 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
             return;
         }
 
+        // Smooth velocity-based vertical ground hugging (NEVER assign body.position directly on Kinematic body!)
+        float groundFollowVy = 0f;
         if (groundY.HasValue)
         {
             float targetY = groundY.Value + halfHeight;
-            if (Mathf.Abs(body.position.y - targetY) > 0.015f)
+            float yErr = targetY - body.position.y;
+            if (Mathf.Abs(yErr) > 0.01f)
             {
-                body.position = new Vector2(body.position.x, Mathf.Lerp(body.position.y, targetY, 0.45f));
+                groundFollowVy = Mathf.Clamp(yErr * 16f, -12f, 12f);
             }
         }
 
@@ -347,7 +386,8 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
                 if (wall.collider != null && !wall.collider.isTrigger && wall.collider.gameObject != gameObject
                     && !wall.collider.transform.IsChildOf(transform)
                     && wall.collider.GetComponentInParent<PlayerController>() == null
-                    && wall.collider.GetComponentInParent<IEnemyDamageable>() == null)
+                    && wall.collider.GetComponentInParent<IEnemyDamageable>() == null
+                    && wall.collider.GetComponent<PlatformEffector2D>() == null)
                 {
                     visible = false;
                     break;
@@ -356,10 +396,10 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         }
 
         if (safe && (currentState == State.Windup || currentState == State.Attack)) { currentState = State.Patrol; hit = false; }
-        if (currentState == State.Windup && timer <= 0) { currentState = State.Attack; timer = 0.2f; hit = false; }
+        if (currentState == State.Windup && timer <= 0) { currentState = State.Attack; timer = 0.22f; hit = false; }
         else if (currentState == State.Attack)
         {
-            if (!hit && delta.x * lockedDirection >= -0.35f && Mathf.Abs(delta.x) < 1.85f && Mathf.Abs(delta.y) < 1.4f)
+            if (!hit && delta.x * lockedDirection >= -0.35f && Mathf.Abs(delta.x) < 1.9f && Mathf.Abs(delta.y) < 1.45f)
             {
                 hit = true;
                 var combat = player.GetComponent<PlayerCombat>();
@@ -368,7 +408,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
                     combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
                     currentState = State.Stunned;
                     timer = 0.7f;
-                    body.linearVelocity = new Vector2(-lockedDirection * 3.5f, 1.2f);
+                    body.linearVelocity = new Vector2(-lockedDirection * 3.8f, 1.4f);
                     warning.gameObject.SetActive(false);
                     if (_biteTelegraph != null) _biteTelegraph.gameObject.SetActive(false);
                     return;
@@ -389,92 +429,81 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
             lostSight = visible ? 0 : lostSight + Time.fixedDeltaTime;
             if (safe) returning = true;
             if (Mathf.Abs(body.position.x - home.x) >= chaseRadius) returning = true;
-            if (returning && Mathf.Abs(body.position.x - home.x) < 0.5f) returning = false;
-            bool pursuing = !returning && (visible || currentState == State.Chase && lostSight < 0.8f);
+            if (returning && Mathf.Abs(body.position.x - home.x) < 1.0f) returning = false;
+            if (!safe && visible && Mathf.Abs(body.position.x - home.x) < chaseRadius * 0.85f) returning = false;
+            bool pursuing = !returning && (visible || (currentState == State.Chase && lostSight < 0.85f));
             currentState = pursuing ? State.Chase : State.Patrol;
 
-            if (visible && !returning && Mathf.Abs(delta.x) <= 1.8f && Mathf.Abs(delta.y) < 1.4f)
+            if (visible && !returning && Mathf.Abs(delta.x) <= 1.85f && Mathf.Abs(delta.y) < 1.45f)
             {
                 currentState = State.Windup;
                 lockedDirection = delta.x >= 0f ? 1f : -1f;
                 direction = lockedDirection;
-                timer = 0.35f;
+                timer = 0.34f;
             }
         }
 
-        float velocity = 0;
-        if (currentState == State.Patrol || currentState == State.Chase)
+        float groundCheckDist = Mathf.Max(1.8f, halfHeight + 1.5f);
+        float velocity = 0f;
+        if (currentState == State.Attack && !stationary)
+        {
+            float lungeDir = lockedDirection == 0f ? direction : lockedDirection;
+            bool canLunge = !IsWallAhead(lungeDir) && HasGroundAt(body.position + new Vector2(lungeDir * 0.55f, 0.3f), groundCheckDist);
+            if (canLunge) velocity = lungeDir * 3.6f;
+        }
+        else if (currentState == State.Patrol || currentState == State.Chase)
         {
             float x = body.position.x;
-            if (x <= home.x + pointA.x) direction = 1;
-            if (x >= home.x + pointB.x) direction = -1;
             if (currentState == State.Chase)
             {
-                if (Mathf.Abs(delta.x) > 0.05f) direction = delta.x > 0f ? 1f : -1f;
+                if (Mathf.Abs(delta.x) > 0.12f) direction = delta.x > 0f ? 1f : -1f;
             }
-            else if (returning || x < home.x + pointA.x || x > home.x + pointB.x)
+            else if (returning)
             {
                 direction = (home.x - x) >= 0f ? 1f : -1f;
             }
+            else if (_turnCooldown <= 0f)
+            {
+                if (x <= home.x + pointA.x) { direction = 1f; _turnCooldown = 0.15f; }
+                else if (x >= home.x + pointB.x) { direction = -1f; _turnCooldown = 0.15f; }
+            }
+
             bool inside = Mathf.Abs(x + direction * 0.3f - home.x) <= chaseRadius + 0.5f;
-
-            float groundCheckDist = Mathf.Max(1.8f, halfHeight + 1.5f);
-            bool groundAhead = false;
-            foreach (var groundHit in Physics2D.RaycastAll(body.position + new Vector2(direction * 0.65f, 0.3f), Vector2.down, groundCheckDist))
-            {
-                if (groundHit.collider != null && !groundHit.collider.isTrigger
-                    && groundHit.collider.gameObject != gameObject
-                    && !groundHit.collider.transform.IsChildOf(transform)
-                    && groundHit.collider.GetComponentInParent<PlayerController>() == null
-                    && groundHit.collider.GetComponentInParent<IEnemyDamageable>() == null
-                    && groundHit.normal.y > 0.5f)
-                {
-                    groundAhead = true;
-                    break;
-                }
-            }
-
-            bool blocked = false;
-            foreach (var wall in Physics2D.RaycastAll(body.position + Vector2.up * 0.2f, Vector2.right * direction, 0.75f))
-            {
-                if (wall.collider != null && !wall.collider.isTrigger
-                    && wall.collider.gameObject != gameObject
-                    && !wall.collider.transform.IsChildOf(transform)
-                    && wall.collider.GetComponentInParent<PlayerController>() == null
-                    && wall.collider.GetComponentInParent<IEnemyDamageable>() == null
-                    && wall.collider.GetComponent<PlatformEffector2D>() == null
-                    && Mathf.Abs(wall.normal.x) > 0.65f)
-                {
-                    blocked = true;
-                    break;
-                }
-            }
+            bool groundAhead = HasGroundAt(body.position + new Vector2(direction * 0.55f, 0.3f), groundCheckDist)
+                || HasGroundAt(body.position + new Vector2(direction * 0.32f, 0.3f), groundCheckDist);
+            bool blocked = IsWallAhead(direction);
 
             if (currentState == State.Patrol)
             {
                 if (blocked || !groundAhead)
                 {
-                    direction = -direction;
+                    if (_turnCooldown <= 0f)
+                    {
+                        direction = -direction;
+                        _turnCooldown = 0.22f;
+                    }
+                    bool groundBack = HasGroundAt(body.position + new Vector2(direction * 0.55f, 0.3f), groundCheckDist)
+                        || HasGroundAt(body.position + new Vector2(direction * 0.32f, 0.3f), groundCheckDist);
+                    if (!stationary && groundBack && !IsWallAhead(direction))
+                    {
+                        velocity = direction * patrolSpeed;
+                    }
                 }
                 else if (inside && !stationary)
                 {
                     velocity = direction * patrolSpeed;
                 }
             }
-            else // Chase
+            else // Chase: stop at ledges while keeping aggro so Worm still bites when player nears!
             {
                 if (inside && groundAhead && !blocked && !stationary)
                 {
                     velocity = direction * chaseSpeed;
                 }
-                else if (blocked || !groundAhead)
-                {
-                    returning = true;
-                }
             }
         }
 
-        body.linearVelocity = new Vector2(velocity, 0);
+        body.linearVelocity = new Vector2(velocity, groundFollowVy);
 
         bool showTelegraph = currentState == State.Windup || currentState == State.Attack;
         warning.gameObject.SetActive(showTelegraph);
@@ -506,12 +535,13 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
 
         if (customSpriteAnimator != null && customSpriteAnimator.HasAnyCustomArt())
         {
+            bool isMoving = Mathf.Abs(velocity) > 0.1f;
             string preferred = currentState == State.Dead ? "Death"
                 : currentState == State.Stunned ? "Hurt"
                 : currentState == State.Windup ? "Windup"
                 : currentState == State.Attack ? "Attack"
-                : currentState == State.Chase ? "Chase"
-                : currentState == State.Patrol ? (stationary ? "Idle" : "Walk")
+                : currentState == State.Chase ? (isMoving ? "Chase" : "Idle")
+                : currentState == State.Patrol ? (isMoving ? "Walk" : "Idle")
                 : "Idle";
 
             string fallback = currentState == State.Windup ? "Attack"
@@ -519,7 +549,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
             string targetPlay = customSpriteAnimator.HasValidState(preferred) ? preferred
                 : (customSpriteAnimator.HasValidState(fallback) ? fallback : "Idle");
 
-            if (!customSpriteAnimator.IsPlayingState(targetPlay))
+            if (!customSpriteAnimator.IsCurrentState(targetPlay))
             {
                 customSpriteAnimator.PlaySmart(preferred, 1, fallback, "Chase", "Walk", "Idle");
             }
@@ -553,10 +583,12 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         if (hitPoints == 0)
         {
             currentState = State.Dead;
+            if (customSpriteAnimator != null && customSpriteAnimator.HasAnyCustomArt())
+                customSpriteAnimator.PlaySmart("Death", 1, "Hurt", "Idle");
             if (GameManager.Instance != null)
                 OptionalQuestService.ReportKill(GameManager.Instance.currentWorldIndex, "enemy:worm", gameObject.GetHashCode().ToString());
             foreach (var collider in GetComponentsInChildren<Collider2D>()) collider.enabled = false;
-            JuiceManager.Hitstop(0.05f);
+            JuiceManager.Hitstop(0.055f);
             JuiceManager.SpawnDataDissolve(transform.position, 12, new Color(0.9f, 0.45f, 0.2f, 1f));
             AudioManager.PlayEnemyDissolve();
             if (sprite) { sprite.color = new Color(1, 1, 1, 0.4f); transform.localScale *= 0.6f; }
@@ -566,6 +598,8 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         {
             currentState = State.Stunned;
             timer = 0.22f;
+            if (customSpriteAnimator != null && customSpriteAnimator.HasAnyCustomArt())
+                customSpriteAnimator.PlaySmart("Hurt", 1, "Idle");
         }
     }
 

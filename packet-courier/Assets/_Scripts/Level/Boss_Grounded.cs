@@ -148,8 +148,12 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         _solidCollider = GetComponent<BoxCollider2D>();
         _solidCollider.isTrigger = false;
-        _solidCollider.size = new Vector2(1.1f, 2.0f);
+        _solidCollider.size = new Vector2(0.94f, 1.84f);
+        _solidCollider.edgeRadius = 0.08f; // Smooth beveled corners so Box2D never snags on multi-tile ground seams!
         _solidCollider.offset = new Vector2(0f, 1.0f); // bottom touches transform.position.y
+        var frictionless = new PhysicsMaterial2D("BossGroundedGlide") { friction = 0f, bounciness = 0f };
+        _solidCollider.sharedMaterial = frictionless;
+        _rb.sharedMaterial = frictionless;
 
         BuildVisualAndHurtboxHierarchy();
         RefreshColliderIgnores();
@@ -266,15 +270,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
     private void LoadBuiltInMyDoomSprites(ModularSpriteAnimator anim)
     {
-        var p1Idle = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1Idle");
-        var p1Walk = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Walk");
-        var p1Atk1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack1");
-        var p1Atk2 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack2");
-        var p1Atk3 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack3");
-        var pTrans = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/PhaseTransition");
-        var p2Atk4 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP2_Attack4");
-        var fpAnim1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomFP_Anim1");
-        var fpAnim2 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomFP_Anim2");
+        var p1Idle = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1Idle");
+        var p1Walk = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Walk");
+        var p1Atk1 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack1");
+        var p1Atk2 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack2");
+        var p1Atk3 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack3");
+        var pTrans = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/PhaseTransition");
+        var p2Atk4 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP2_Attack4");
+        var fpAnim1 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomFP_Anim1");
+        var fpAnim2 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomFP_Anim2");
 
         if (p1Idle == null || p1Idle.Length == 0) return;
 
@@ -605,6 +609,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private void CachePlayerRefs()
     {
         if (_playerHealth == null) _playerHealth = PlayerHealth.Instance;
+        if (_playerHealth == null) _playerHealth = FindAnyObjectByType<PlayerHealth>();
         if (_playerHealth != null && _playerController == null)
         {
             _playerController = _playerHealth.GetComponent<PlayerController>();
@@ -618,8 +623,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         float[] offsets = { -0.45f, 0f, 0.45f };
         for (int i = 0; i < offsets.Length; i++)
         {
-            Vector2 origin = new Vector2(center.x + offsets[i], center.y + 0.16f);
-            foreach (var hit in Physics2D.RaycastAll(origin, Vector2.down, 0.28f))
+            Vector2 origin = new Vector2(center.x + offsets[i], center.y + 0.25f);
+            foreach (var hit in Physics2D.RaycastAll(origin, Vector2.down, 0.60f))
             {
                 if (hit.collider == null || hit.collider.isTrigger) continue;
                 if (hit.collider.gameObject == gameObject || hit.collider.transform.IsChildOf(transform)) continue;
@@ -627,6 +632,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 if (hit.collider.GetComponentInParent<PlayerController>() != null) continue;
                 if (hit.normal.y > 0.55f) return true;
             }
+        }
+        // Arena floor surface fallback so minor physics contact jitter never blocks movement
+        if (_hasArenaBounds && center.y <= _arenaFloorY + 0.35f && (_rb == null || _rb.linearVelocity.y <= 0.6f))
+        {
+            return true;
         }
         return false;
     }
@@ -668,7 +678,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         if (_state == BossState.Dormant)
         {
             _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
-            if (!requireArenaTrigger && Vector2.Distance(_playerHealth.transform.position, transform.position) <= autoAggroRange)
+            float distToPlayer = Vector2.Distance(_playerHealth.transform.position, transform.position);
+            bool shouldAutoWake = (!requireArenaTrigger || !_hasArenaBounds) && distToPlayer <= autoAggroRange;
+            if (shouldAutoWake)
             {
                 BossTracker.Register(this);
                 EnterIntro();
@@ -785,19 +797,19 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
     private void UpdateStalk()
     {
-        if (!_isGrounded)
-        {
-            return;
-        }
-
         FacePlayer();
         Vector2 delta = (Vector2)_playerHealth.transform.position - (Vector2)transform.position;
         float absDx = Mathf.Abs(delta.x);
         float absDy = Mathf.Abs(delta.y);
 
-        float walkSpeed = _phase == 1 ? 3.8f : (_phase == 2 ? 4.9f : 6.1f);
-        float desiredVx = absDx > 1.7f ? Mathf.Sign(delta.x) * walkSpeed : 0f;
+        float walkSpeed = _phase == 1 ? 4.2f : (_phase == 2 ? 5.3f : 6.4f);
+        float desiredVx = absDx > 1.65f ? Mathf.Sign(delta.x) * walkSpeed : 0f;
         _rb.linearVelocity = new Vector2(desiredVx, _rb.linearVelocity.y);
+
+        if (!_isGrounded)
+        {
+            return;
+        }
 
         if (Mathf.Abs(desiredVx) > 0.2f)
         {
@@ -1080,7 +1092,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private void SpawnGroundShockwave(float dir, float speed, float minX, float maxX)
     {
         if (_cachedMyDoomPillarFrames == null)
-            _cachedMyDoomPillarFrames = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles1");
+            _cachedMyDoomPillarFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles1");
 
         bool hasPillarArt = _cachedMyDoomPillarFrames != null && _cachedMyDoomPillarFrames.Length > 0;
         var go = new GameObject($"BossShockwave_{(dir < 0 ? "L" : "R")}");
@@ -1189,7 +1201,16 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
     public void TakeHit(int damage)
     {
-        if (damage <= 0 || _state == BossState.Dead || _state == BossState.Dormant || _state == BossState.Intro) return;
+        if (damage <= 0 || _state == BossState.Dead) return;
+
+        // If player lands a first strike on an unengaged Boss (e.g. without Arena trigger), wake it immediately!
+        if (_state == BossState.Dormant)
+        {
+            BossTracker.Register(this);
+            EnterIntro();
+            return;
+        }
+        if (_state == BossState.Intro) return;
 
         // Armor invulnerability during brief phase transition roar
         if (_state == BossState.PhaseShift)
@@ -1199,10 +1220,13 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         }
 
         _hitPoints = Mathf.Max(0, _hitPoints - damage);
-        _flashTimer = 0.09f;
+        _flashTimer = 0.095f;
         if (bodyRenderer != null) bodyRenderer.color = Color.white;
-        _squashScale = new Vector2(1.16f, 0.88f);
-        TriggerAnim("Hurt");
+        _squashScale = new Vector2(1.18f, 0.86f);
+        if (_state == BossState.Stalk || _state == BossState.Stunned || _state == BossState.Exhausted)
+        {
+            TriggerAnim("Hurt");
+        }
 
         if (_hitPoints <= 0)
         {
@@ -1486,7 +1510,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 string expected = (_phase > 1 && customSpriteAnimator.HasValidState($"{preferred}_P{_phase}"))
                     ? $"{preferred}_P{_phase}"
                     : preferred;
-                if (!customSpriteAnimator.IsPlayingState(expected))
+                if (!customSpriteAnimator.IsCurrentState(expected))
                 {
                     customSpriteAnimator.PlaySmart(preferred, _phase, "Idle", "Walk");
                 }
@@ -1496,7 +1520,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 string expectedSlam = (_phase > 1 && customSpriteAnimator.HasValidState($"Slam_P{_phase}"))
                     ? $"Slam_P{_phase}"
                     : "Slam";
-                if (!customSpriteAnimator.IsPlayingState(expectedSlam))
+                if (!customSpriteAnimator.IsCurrentState(expectedSlam))
                 {
                     customSpriteAnimator.PlaySmart("Slam", _phase, "JumpSlam", "Attack");
                 }

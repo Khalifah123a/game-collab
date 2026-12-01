@@ -186,16 +186,16 @@ public class Boss_MyDoom : MonoBehaviour, IBossController
 
         if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
         {
-            var p1Idle = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1Idle");
-            var p1Walk = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Walk");
-            var p1Atk1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack1");
-            var p1Atk2 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack2");
-            var p1Atk3 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack3");
-            var p1Proj1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles1");
-            var pTrans = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/PhaseTransition");
-            var p2Atk4 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomBossP2_Attack4");
-            var fpAnim1 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomFP_Anim1");
-            var fpAnim2 = Resources.LoadAll<Sprite>("EnemySprites/Boss.Enemy/MyDoomFP_Anim2");
+            var p1Idle = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1Idle");
+            var p1Walk = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Walk");
+            var p1Atk1 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack1");
+            var p1Atk2 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack2");
+            var p1Atk3 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Attack3");
+            var p1Proj1 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP1_Projectiles1");
+            var pTrans = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/PhaseTransition");
+            var p2Atk4 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomBossP2_Attack4");
+            var fpAnim1 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomFP_Anim1");
+            var fpAnim2 = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Boss.Enemy/MyDoomFP_Anim2");
 
             if (p1Idle != null && p1Idle.Length > 0)
             {
@@ -283,6 +283,7 @@ public class Boss_MyDoom : MonoBehaviour, IBossController
         if (_damageCooldown > 0f) _damageCooldown -= Time.deltaTime;
 
         if (!_player) _player = PlayerHealth.Instance;
+        if (!_player) _player = FindAnyObjectByType<PlayerHealth>();
         if (!_player || _player.isDead)
         {
             if (_rb != null) _rb.linearVelocity = Vector2.zero;
@@ -338,12 +339,17 @@ public class Boss_MyDoom : MonoBehaviour, IBossController
 
         // Stalk towards player within arena bounds
         float targetX = Mathf.Clamp(playerPos.x, arenaMinX, arenaMaxX);
-        float dirX = Mathf.Sign(targetX - transform.position.x);
+        float dx = targetX - transform.position.x;
+        float dirX = Mathf.Abs(dx) > 0.15f ? Mathf.Sign(dx) : 0f;
         _rb.linearVelocity = new Vector2(dirX * speed, 0f);
 
         if (customSpriteAnimator != null)
         {
-            customSpriteAnimator.PlaySmart("Walk", (int)dirX, "Walk", "Idle");
+            string moveAnim = Mathf.Abs(dirX) > 0.05f ? "Walk" : "Idle";
+            if (!customSpriteAnimator.IsCurrentState(moveAnim))
+            {
+                customSpriteAnimator.PlaySmart(moveAnim, currentPhase, "Walk", "Idle");
+            }
         }
 
         if (distToPlayer > meleeAttackRange && distToPlayer <= detectionRadius && _attackCooldown <= 0f)

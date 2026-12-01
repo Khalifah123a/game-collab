@@ -106,9 +106,9 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
         if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
         if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
         {
-            var idleFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
-            var chaseFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Chase");
-            var attackFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Attack");
+            var idleFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Air.Enemy/AirEnemy_Idle");
+            var chaseFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Air.Enemy/AirEnemy_Chase");
+            var attackFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Air.Enemy/AirEnemy_Attack");
             if (idleFrames != null && idleFrames.Length > 0)
             {
                 customSpriteAnimator.defaultSprite = idleFrames[0];

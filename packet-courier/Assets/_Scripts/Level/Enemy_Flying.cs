@@ -149,9 +149,9 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         if (customSpriteAnimator == null) customSpriteAnimator = gameObject.AddComponent<ModularSpriteAnimator>();
         if (customSpriteAnimator != null && !customSpriteAnimator.HasAnyCustomArt())
         {
-            var idleFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Idle");
-            var chaseFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Chase");
-            var attackFrames = Resources.LoadAll<Sprite>("EnemySprites/Air.Enemy/AirEnemy_Attack");
+            var idleFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Air.Enemy/AirEnemy_Idle");
+            var chaseFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Air.Enemy/AirEnemy_Chase");
+            var attackFrames = ModularSpriteAnimator.LoadSpritesSorted("EnemySprites/Air.Enemy/AirEnemy_Attack");
 
             if (idleFrames != null && idleFrames.Length > 0)
             {
@@ -308,13 +308,18 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
             string targetPlay = customSpriteAnimator.HasValidState(preferred) ? preferred
                 : (customSpriteAnimator.HasValidState(fallback) ? fallback : "Idle");
 
-            if (!customSpriteAnimator.IsPlayingState(targetPlay))
+            if (!customSpriteAnimator.IsCurrentState(targetPlay))
             {
                 customSpriteAnimator.PlaySmart(preferred, 1, fallback, "Idle", "Walk");
             }
             if (Mathf.Abs(body.linearVelocity.x) > 0.05f)
             {
                 customSpriteAnimator.SetFacing(body.linearVelocity.x);
+            }
+            else if (player != null && (currentState == State.Windup || currentState == State.Attack))
+            {
+                float dx = player.transform.position.x - body.position.x;
+                if (Mathf.Abs(dx) > 0.05f) customSpriteAnimator.SetFacing(dx);
             }
         }
     }

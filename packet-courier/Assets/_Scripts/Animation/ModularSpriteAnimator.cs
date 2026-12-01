@@ -158,7 +158,10 @@ public class ModularSpriteAnimator : MonoBehaviour
     private Action _oneShotCallback;
     private Vector3 _originalLocalPosition = Vector3.zero;
     private bool _capturedOriginalPos = false;
+    private bool _hasAppliedChildOffset = false;
     private bool _profileApplied = false;
+
+    private bool IsChildRenderer => targetRenderer != null && targetRenderer.transform != transform;
 
     // Juice & Effects
     private Coroutine _flashCoroutine;
@@ -172,6 +175,38 @@ public class ModularSpriteAnimator : MonoBehaviour
     public bool IsPaused => _isPaused;
     public bool IsComplete => _currentState != null && !_currentState.loop && _currentFrameIndex >= _currentState.FrameCount - 1;
     public int FacingDirection => _facingDirection;
+
+    /// <summary>
+    /// Loads a sliced sprite sheet from Resources and sorts frames in natural numeric order
+    /// (e.g. Frame_0, Frame_1, Frame_2, ..., Frame_10, Frame_11) instead of ASCII order.
+    /// </summary>
+    public static Sprite[] LoadSpritesSorted(string resourcePath)
+    {
+        var sprites = Resources.LoadAll<Sprite>(resourcePath);
+        if (sprites == null || sprites.Length <= 1) return sprites;
+
+        Array.Sort(sprites, (a, b) =>
+        {
+            if (a == null && b == null) return 0;
+            if (a == null) return -1;
+            if (b == null) return 1;
+            int numA = ExtractTrailingNumber(a.name);
+            int numB = ExtractTrailingNumber(b.name);
+            if (numA != numB) return numA.CompareTo(numB);
+            return string.Compare(a.name, b.name, StringComparison.OrdinalIgnoreCase);
+        });
+        return sprites;
+    }
+
+    private static int ExtractTrailingNumber(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return 0;
+        int end = name.Length - 1;
+        while (end >= 0 && char.IsDigit(name[end])) end--;
+        if (end < name.Length - 1 && int.TryParse(name.Substring(end + 1), out int val))
+            return val;
+        return 0;
+    }
 
     private void Awake()
     {
@@ -195,14 +230,14 @@ public class ModularSpriteAnimator : MonoBehaviour
         }
         BuildStateMap();
 
-        if (playOnStart && !string.IsNullOrEmpty(defaultState))
+        if (!_isPlaying && _currentState == null && playOnStart && !string.IsNullOrEmpty(defaultState))
         {
             if (!Play(defaultState))
             {
                 PlayFirstValidStateOrFallback();
             }
         }
-        else
+        else if (_currentState == null)
         {
             ApplyFallbackSpriteIfIdle();
         }
@@ -212,9 +247,13 @@ public class ModularSpriteAnimator : MonoBehaviour
     {
         if (targetRenderer != null && !_capturedOriginalPos)
         {
-            _originalLocalPosition = targetRenderer.transform.localPosition;
             _baseColor = targetRenderer.color;
-            _capturedOriginalPos = true;
+            // ONLY capture localPosition for child renderers — NEVER overwrite root GameObject position!
+            if (IsChildRenderer)
+            {
+                _originalLocalPosition = targetRenderer.transform.localPosition;
+                _capturedOriginalPos = true;
+            }
         }
     }
 
@@ -350,15 +389,17 @@ public class ModularSpriteAnimator : MonoBehaviour
 
     private void ApplyVisualOffsetOnly()
     {
-        if (targetRenderer == null || !_capturedOriginalPos) return;
+        if (!IsChildRenderer || !_capturedOriginalPos) return;
         if (visualOffset != Vector2.zero)
         {
             float flipSign = useExternalFacing ? 1f : _facingDirection;
             targetRenderer.transform.localPosition = _originalLocalPosition + new Vector3(visualOffset.x * flipSign, visualOffset.y, 0f);
+            _hasAppliedChildOffset = true;
         }
-        else
+        else if (_hasAppliedChildOffset)
         {
             targetRenderer.transform.localPosition = _originalLocalPosition;
+            _hasAppliedChildOffset = false;
         }
     }
 
@@ -462,21 +503,27 @@ public class ModularSpriteAnimator : MonoBehaviour
             }
         }
 
-        // Apply combined profile visualOffset + per-state localOffset
-        Vector2 combinedOffset = visualOffset + _currentState.localOffset;
-        if (combinedOffset != Vector2.zero && _capturedOriginalPos)
+        // Apply combined profile visualOffset + per-state localOffset ONLY for child renderers
+        // (NEVER touch root transform position, and never clobber external child positioning when offsets are zero!)
+        if (IsChildRenderer && _capturedOriginalPos)
         {
-            float flipSign = useExternalFacing ? 1f : _facingDirection;
-            Vector3 offset = new Vector3(
-                combinedOffset.x * flipSign,
-                combinedOffset.y,
-                0f
-            );
-            targetRenderer.transform.localPosition = _originalLocalPosition + offset;
-        }
-        else if (_capturedOriginalPos)
-        {
-            targetRenderer.transform.localPosition = _originalLocalPosition;
+            Vector2 combinedOffset = visualOffset + _currentState.localOffset;
+            if (combinedOffset != Vector2.zero)
+            {
+                float flipSign = useExternalFacing ? 1f : _facingDirection;
+                Vector3 offset = new Vector3(
+                    combinedOffset.x * flipSign,
+                    combinedOffset.y,
+                    0f
+                );
+                targetRenderer.transform.localPosition = _originalLocalPosition + offset;
+                _hasAppliedChildOffset = true;
+            }
+            else if (_hasAppliedChildOffset)
+            {
+                targetRenderer.transform.localPosition = _originalLocalPosition;
+                _hasAppliedChildOffset = false;
+            }
         }
 
         // Apply color tint only when explicitly enabled so external hit-flash/telegraph tints remain clean
@@ -763,6 +810,15 @@ public class ModularSpriteAnimator : MonoBehaviour
     public bool IsPlayingState(string stateName)
     {
         return _isPlaying && _currentState != null && string.Equals(_currentState.stateName, stateName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Checks whether a specific state is the active state (including a non-looping state resting on its final frame).
+    /// Prevents FixedUpdate loops from repeatedly restarting one-shot animations like Attack, Windup, or Hurt.
+    /// </summary>
+    public bool IsCurrentState(string stateName)
+    {
+        return _currentState != null && string.Equals(_currentState.stateName, stateName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

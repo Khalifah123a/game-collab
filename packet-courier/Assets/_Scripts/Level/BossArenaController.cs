@@ -153,9 +153,20 @@ public class BossArenaController : MonoBehaviour
 
         // If player died in-scene or is dead, clear camera lock cleanly
         var ph = PlayerHealth.Instance;
+        if (ph == null) ph = FindAnyObjectByType<PlayerHealth>();
         if (ph != null && ph.isDead && _engaged)
         {
             ClearCameraLock();
+        }
+
+        // Proximity failsafe: engage even if player jumped high over the entry trigger or teleported inside the arena
+        if (!_engaged && !_cleared && ph != null && !ph.isDead)
+        {
+            Vector3 pPos = ph.transform.position;
+            if (pPos.x >= arenaMinX + 1.0f && pPos.x <= arenaMaxX - 1.0f && Mathf.Abs(pPos.y - floorY) <= 10.5f)
+            {
+                Engage();
+            }
         }
 
         // Pulse locked gates
