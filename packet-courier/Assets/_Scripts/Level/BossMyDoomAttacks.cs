@@ -412,21 +412,17 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
 }
 
 /// <summary>
-/// Full Cinematic Phase 3 Director & Interactive Button-Mash Clash Overlay:
-/// - Smoothly animated widescreen cinema letterbox bars with dramatic subtitles
-/// - Subtle atmospheric crimson/obsidian backdrop dimming
+/// Full Cinematic Phase 3 Director & Interactive Multi-Round Button-Mash Clash Overlay:
+/// - Spring-animated, breathing, impact-reactive widescreen cinema letterbox bars (zero text in bars, zero brightness dimming!)
 /// - Dynamic anime edge speed-lines radiating around the viewport during scream/dive/clash
-/// - High-contrast tug-of-war Clash Gauge revealed at blade impact
+/// - High-contrast tug-of-war Clash Gauge with multi-round progress pips revealed at blade impact
 /// </summary>
 public class BossFinalClashUI : MonoBehaviour
 {
     private Canvas _canvas;
     private RectTransform _topBarRt;
     private RectTransform _botBarRt;
-    private Image _atmosphereImg;
     private Image _speedLinesImg;
-    private Text _topCaptionText;
-    private Text _subtitleText;
 
     private GameObject _gaugeHolderGo;
     private RectTransform _playerFillRt;
@@ -434,15 +430,22 @@ public class BossFinalClashUI : MonoBehaviour
     private Text _promptText;
     private Text _subText;
     private Image _barFrameImg;
+    private readonly List<Image> _roundPipImgs = new List<Image>();
 
     private float _letterboxTarget = 104f;
     private float _letterboxCurrent = 0f;
-    private float _atmoTargetAlpha = 0f;
-    private Color _atmoBaseColor = new Color(0.08f, 0.01f, 0.03f, 1f);
+    private float _letterboxVel = 0f;
+    private float _barBreathAmp = 4f;
+    private float _barBreathFreq = 2.6f;
+    private float _barTiltCurrent = 0f;
+    private float _barTiltVel = 0f;
+    private float _barContinuousTiltAmp = 0f;
+
     private float _speedLinesTarget = 0f;
     private Color _speedLinesColor = new Color(1f, 0.25f, 0.42f, 1f);
     private float _pulseFlash;
     private float _barWidth = 760f;
+    private int _totalRounds = 3;
 
     private static Sprite _speedLinesSprite;
 
@@ -469,7 +472,7 @@ public class BossFinalClashUI : MonoBehaviour
                 // Crisp high-frequency radial anime speed lines concentrated at outer border
                 float ray = Mathf.Pow(Mathf.Abs(Mathf.Sin(angle * 28f)), 14f)
                           + 0.7f * Mathf.Pow(Mathf.Abs(Mathf.Sin(angle * 43f + 0.8f)), 18f);
-                float edgeMask = Mathf.Clamp01((dist - 0.52f) / 0.55f);
+                float edgeMask = Mathf.Clamp01((dist - 0.54f) / 0.52f);
                 float alpha = Mathf.Clamp01(ray * edgeMask * edgeMask);
                 tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
             }
@@ -479,10 +482,11 @@ public class BossFinalClashUI : MonoBehaviour
         return _speedLinesSprite;
     }
 
-    public static BossFinalClashUI Create(bool showGaugeImmediately = false)
+    public static BossFinalClashUI Create(bool showGaugeImmediately = false, int totalRounds = 3)
     {
         var go = new GameObject("BossFinalClashUI");
         var ui = go.AddComponent<BossFinalClashUI>();
+        ui._totalRounds = Mathf.Max(1, totalRounds);
         ui.Build(showGaugeImmediately);
         return ui;
     }
@@ -500,19 +504,7 @@ public class BossFinalClashUI : MonoBehaviour
         Font font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
 
-        // 1. Subtle Atmospheric Darkening Tint (behind letterbox & gauge)
-        var atmoGo = new GameObject("CinematicAtmosphere");
-        atmoGo.transform.SetParent(transform, false);
-        var art = atmoGo.AddComponent<RectTransform>();
-        art.anchorMin = Vector2.zero;
-        art.anchorMax = Vector2.one;
-        art.offsetMin = Vector2.zero;
-        art.offsetMax = Vector2.zero;
-        _atmosphereImg = atmoGo.AddComponent<Image>();
-        _atmosphereImg.color = new Color(_atmoBaseColor.r, _atmoBaseColor.g, _atmoBaseColor.b, 0f);
-        _atmosphereImg.raycastTarget = false;
-
-        // 2. Radial Anime Edge Speed-Lines
+        // 1. Radial Anime Edge Speed-Lines (pure vivid edge streaks, zero brightness dimming!)
         var speedGo = new GameObject("AnimeSpeedLines");
         speedGo.transform.SetParent(transform, false);
         var srtLines = speedGo.AddComponent<RectTransform>();
@@ -525,48 +517,16 @@ public class BossFinalClashUI : MonoBehaviour
         _speedLinesImg.color = new Color(1f, 0.25f, 0.42f, 0f);
         _speedLinesImg.raycastTarget = false;
 
-        // 3. Widescreen Cinema Letterbox Bars (slide smoothly into place!)
-        _topBarRt = CreateBar("LetterboxTop", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.zero, new Vector2(0f, 0f), new Color(0.02f, 0.02f, 0.04f, 0.96f));
-        _botBarRt = CreateBar("LetterboxBot", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(0f, 0f), new Color(0.02f, 0.02f, 0.04f, 0.96f));
+        // 2. Dynamic Moving Widescreen Cinema Letterbox Bars (overscanned width + vertical bleed so dramatic tilts never expose corners, ZERO text!)
+        _topBarRt = CreateBar("LetterboxTop", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, 36f), new Vector2(360f, 0f), new Color(0.01f, 0.01f, 0.02f, 1f));
+        _botBarRt = CreateBar("LetterboxBot", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, -36f), new Vector2(360f, 0f), new Color(0.01f, 0.01f, 0.02f, 1f));
 
-        // Top letterbox tactical status caption
-        var topCapGo = new GameObject("CinemaTopCaption");
-        topCapGo.transform.SetParent(_topBarRt, false);
-        var tcRt = topCapGo.AddComponent<RectTransform>();
-        tcRt.anchorMin = Vector2.zero;
-        tcRt.anchorMax = Vector2.one;
-        tcRt.offsetMin = new Vector2(40f, 6f);
-        tcRt.offsetMax = new Vector2(-40f, -6f);
-        _topCaptionText = topCapGo.AddComponent<Text>();
-        _topCaptionText.font = font;
-        _topCaptionText.fontSize = 24;
-        _topCaptionText.fontStyle = FontStyle.Bold;
-        _topCaptionText.alignment = TextAnchor.MiddleCenter;
-        _topCaptionText.color = new Color(1f, 0.30f, 0.45f, 0.92f);
-        _topCaptionText.text = "";
-
-        // Bottom letterbox dramatic subtitle
-        var subLineGo = new GameObject("CinemaSubtitle");
-        subLineGo.transform.SetParent(_botBarRt, false);
-        var slRt = subLineGo.AddComponent<RectTransform>();
-        slRt.anchorMin = Vector2.zero;
-        slRt.anchorMax = Vector2.one;
-        slRt.offsetMin = new Vector2(60f, 8f);
-        slRt.offsetMax = new Vector2(-60f, -8f);
-        _subtitleText = subLineGo.AddComponent<Text>();
-        _subtitleText.font = font;
-        _subtitleText.fontSize = 30;
-        _subtitleText.fontStyle = FontStyle.Bold;
-        _subtitleText.alignment = TextAnchor.MiddleCenter;
-        _subtitleText.color = Color.white;
-        _subtitleText.text = "";
-
-        // 4. Main Tug-of-War Clash Bar Container (lower-center above bottom letterbox)
+        // 3. Main Tug-of-War Clash Bar Container (lower-center cleanly above bottom letterbox)
         _gaugeHolderGo = new GameObject("ClashGaugeHolder");
         _gaugeHolderGo.transform.SetParent(transform, false);
         var hrt = _gaugeHolderGo.AddComponent<RectTransform>();
-        hrt.anchorMin = new Vector2(0.5f, 0.19f);
-        hrt.anchorMax = new Vector2(0.5f, 0.19f);
+        hrt.anchorMin = new Vector2(0.5f, 0.23f);
+        hrt.anchorMax = new Vector2(0.5f, 0.23f);
         hrt.anchoredPosition = Vector2.zero;
         hrt.sizeDelta = new Vector2(_barWidth + 12f, 44f);
         _barFrameImg = _gaugeHolderGo.AddComponent<Image>();
@@ -591,7 +551,7 @@ public class BossFinalClashUI : MonoBehaviour
         _playerFillRt.anchorMax = new Vector2(0f, 1f);
         _playerFillRt.pivot = new Vector2(0f, 0.5f);
         _playerFillRt.anchoredPosition = Vector2.zero;
-        _playerFillRt.sizeDelta = new Vector2(_barWidth * 0.38f, 0f);
+        _playerFillRt.sizeDelta = new Vector2(_barWidth * 0.34f, 0f);
         var pImg = playerFill.AddComponent<Image>();
         pImg.color = new Color(0.12f, 0.95f, 1f, 1f);
 
@@ -601,7 +561,7 @@ public class BossFinalClashUI : MonoBehaviour
         _dividerRt = div.AddComponent<RectTransform>();
         _dividerRt.anchorMin = new Vector2(0f, 0.5f);
         _dividerRt.anchorMax = new Vector2(0f, 0.5f);
-        _dividerRt.anchoredPosition = new Vector2(_barWidth * 0.38f, 0f);
+        _dividerRt.anchoredPosition = new Vector2(_barWidth * 0.34f, 0f);
         _dividerRt.sizeDelta = new Vector2(12f, 56f);
         var dImg = div.AddComponent<Image>();
         dImg.color = Color.white;
@@ -612,7 +572,7 @@ public class BossFinalClashUI : MonoBehaviour
         var prt = promptGo.AddComponent<RectTransform>();
         prt.anchorMin = new Vector2(0.5f, 1f);
         prt.anchorMax = new Vector2(0.5f, 1f);
-        prt.anchoredPosition = new Vector2(0f, 44f);
+        prt.anchoredPosition = new Vector2(0f, 56f);
         prt.sizeDelta = new Vector2(1040f, 58f);
         _promptText = promptGo.AddComponent<Text>();
         _promptText.font = font;
@@ -625,21 +585,54 @@ public class BossFinalClashUI : MonoBehaviour
         outline.effectColor = new Color(0f, 0f, 0f, 0.95f);
         outline.effectDistance = new Vector2(2.5f, -2.5f);
 
-        // Subtitle beneath bar
+        // Multi-round clash pip indicators directly above the bar
+        _roundPipImgs.Clear();
+        float pipW = 54f;
+        float pipGap = 14f;
+        float totalPipW = _totalRounds * pipW + (_totalRounds - 1) * pipGap;
+        float startX = -totalPipW * 0.5f + pipW * 0.5f;
+        for (int i = 0; i < _totalRounds; i++)
+        {
+            var pipBorder = new GameObject($"ClashRoundPip_{i}");
+            pipBorder.transform.SetParent(_gaugeHolderGo.transform, false);
+            var pbRt = pipBorder.AddComponent<RectTransform>();
+            pbRt.anchorMin = new Vector2(0.5f, 1f);
+            pbRt.anchorMax = new Vector2(0.5f, 1f);
+            pbRt.anchoredPosition = new Vector2(startX + i * (pipW + pipGap), 16f);
+            pbRt.sizeDelta = new Vector2(pipW, 12f);
+            var pbImg = pipBorder.AddComponent<Image>();
+            pbImg.color = new Color(0.08f, 0.08f, 0.12f, 0.92f);
+
+            var pipFill = new GameObject("Fill");
+            pipFill.transform.SetParent(pipBorder.transform, false);
+            var pfRt = pipFill.AddComponent<RectTransform>();
+            pfRt.anchorMin = Vector2.zero;
+            pfRt.anchorMax = Vector2.one;
+            pfRt.offsetMin = new Vector2(2f, 2f);
+            pfRt.offsetMax = new Vector2(-2f, -2f);
+            var pfImg = pipFill.AddComponent<Image>();
+            pfImg.color = new Color(0.32f, 0.34f, 0.42f, 0.85f);
+            _roundPipImgs.Add(pfImg);
+        }
+
+        // Round counter beneath clash bar (never inside black letterbox bars)
         var subGo = new GameObject("ClashSubLabel");
         subGo.transform.SetParent(_gaugeHolderGo.transform, false);
         var srt = subGo.AddComponent<RectTransform>();
         srt.anchorMin = new Vector2(0.5f, 0f);
         srt.anchorMax = new Vector2(0.5f, 0f);
-        srt.anchoredPosition = new Vector2(0f, -24f);
+        srt.anchoredPosition = new Vector2(0f, -26f);
         srt.sizeDelta = new Vector2(820f, 34f);
         _subText = subGo.AddComponent<Text>();
         _subText.font = font;
-        _subText.fontSize = 20;
+        _subText.fontSize = 22;
         _subText.fontStyle = FontStyle.Bold;
         _subText.alignment = TextAnchor.MiddleCenter;
-        _subText.color = new Color(0.88f, 0.96f, 1f, 0.92f);
-        _subText.text = "COURIER OVERRIDE   <<   FINAL CLASH   >>   MYDOOM.EXE";
+        _subText.color = new Color(0.92f, 0.98f, 1f, 0.96f);
+        _subText.text = $"CLASH 1 / {_totalRounds}";
+        var subOutline = subGo.AddComponent<Outline>();
+        subOutline.effectColor = new Color(0f, 0f, 0f, 0.95f);
+        subOutline.effectDistance = new Vector2(2f, -2f);
 
         _gaugeHolderGo.SetActive(showGaugeImmediately);
     }
@@ -662,19 +655,38 @@ public class BossFinalClashUI : MonoBehaviour
 
     private void Update()
     {
-        float dt = Time.unscaledDeltaTime;
-        _letterboxCurrent = Mathf.Lerp(_letterboxCurrent, _letterboxTarget, 7.5f * dt);
-        if (_topBarRt != null) _topBarRt.sizeDelta = new Vector2(0f, _letterboxCurrent);
-        if (_botBarRt != null) _botBarRt.sizeDelta = new Vector2(0f, _letterboxCurrent);
+        float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime);
 
-        if (_atmosphereImg != null)
+        // Spring-damped cinematic letterbox motion with rhythmic dramatic breathing & tilt kicks!
+        float breathOffset = _letterboxTarget > 1f
+            ? Mathf.Sin(Time.unscaledTime * _barBreathFreq) * _barBreathAmp
+            : 0f;
+        float desiredHeight = Mathf.Max(0f, _letterboxTarget + breathOffset);
+        float springStiffness = 115f;
+        float springDamping = 14.5f;
+        _letterboxVel += (desiredHeight - _letterboxCurrent) * springStiffness * dt;
+        _letterboxVel *= Mathf.Exp(-springDamping * dt);
+        _letterboxCurrent = Mathf.Max(0f, _letterboxCurrent + _letterboxVel * dt);
+
+        float swayTilt = _letterboxTarget > 1f && _barContinuousTiltAmp > 0.01f
+            ? Mathf.Sin(Time.unscaledTime * (_barBreathFreq * 0.85f)) * _barContinuousTiltAmp
+            : 0f;
+        _barTiltVel += (swayTilt - _barTiltCurrent) * 125f * dt;
+        _barTiltVel *= Mathf.Exp(-13.5f * dt);
+        _barTiltCurrent = Mathf.Clamp(_barTiltCurrent + _barTiltVel * dt, -4.5f, 4.5f);
+
+        // Add +36px bleed offset when visible so bars tuck cleanly past rotated edges, collapse to 0 when fully open
+        float bleed = _letterboxCurrent > 1f ? 36f : 0f;
+        float renderH = _letterboxCurrent + bleed;
+        if (_topBarRt != null)
         {
-            Color c = _atmosphereImg.color;
-            c.r = Mathf.Lerp(c.r, _atmoBaseColor.r, 5f * dt);
-            c.g = Mathf.Lerp(c.g, _atmoBaseColor.g, 5f * dt);
-            c.b = Mathf.Lerp(c.b, _atmoBaseColor.b, 5f * dt);
-            c.a = Mathf.Lerp(c.a, _atmoTargetAlpha, 4.5f * dt);
-            _atmosphereImg.color = c;
+            _topBarRt.sizeDelta = new Vector2(360f, renderH);
+            _topBarRt.localRotation = Quaternion.Euler(0f, 0f, _barTiltCurrent);
+        }
+        if (_botBarRt != null)
+        {
+            _botBarRt.sizeDelta = new Vector2(360f, renderH);
+            _botBarRt.localRotation = Quaternion.Euler(0f, 0f, _barTiltCurrent);
         }
 
         if (_speedLinesImg != null)
@@ -684,7 +696,6 @@ public class BossFinalClashUI : MonoBehaviour
             Color sc = _speedLinesColor;
             sc.a = Mathf.Lerp(_speedLinesImg.color.a, targetA, 12f * dt);
             _speedLinesImg.color = sc;
-            // Subtle rotation/scale jitter gives authentic hand-inked anime speed-line motion!
             if (_speedLinesTarget > 0.05f)
             {
                 float s = 1.03f + 0.04f * Mathf.Sin(Time.unscaledTime * 46f);
@@ -693,12 +704,20 @@ public class BossFinalClashUI : MonoBehaviour
         }
     }
 
-    public void SetLetterboxHeight(float heightPx) => _letterboxTarget = Mathf.Clamp(heightPx, 0f, 160f);
+    public void SetLetterboxHeight(float heightPx) => _letterboxTarget = Mathf.Clamp(heightPx, 0f, 185f);
 
-    public void SetAtmosphereDarkness(float alpha, Color? tint = null)
+    public void SetLetterboxMotion(float baseHeightPx, float breathAmpPx, float breathFreq, float continuousTiltAmpDeg = 0f)
     {
-        _atmoTargetAlpha = Mathf.Clamp01(alpha);
-        if (tint.HasValue) _atmoBaseColor = tint.Value;
+        _letterboxTarget = Mathf.Clamp(baseHeightPx, 0f, 185f);
+        _barBreathAmp = Mathf.Max(0f, breathAmpPx);
+        _barBreathFreq = Mathf.Max(0.5f, breathFreq);
+        _barContinuousTiltAmp = Mathf.Clamp(continuousTiltAmpDeg, 0f, 3.0f);
+    }
+
+    public void PulseLetterbox(float heightKickPx, float tiltImpulseDeg = 0f)
+    {
+        _letterboxVel += heightKickPx * 11f;
+        _barTiltVel += tiltImpulseDeg * 14f;
     }
 
     public void SetSpeedLines(float intensity, Color? color = null)
@@ -707,27 +726,34 @@ public class BossFinalClashUI : MonoBehaviour
         if (color.HasValue) _speedLinesColor = color.Value;
     }
 
-    public void SetTopCaption(string text, Color color)
-    {
-        if (_topCaptionText != null)
-        {
-            _topCaptionText.text = text;
-            _topCaptionText.color = color;
-        }
-    }
-
-    public void SetSubtitle(string text, Color color)
-    {
-        if (_subtitleText != null)
-        {
-            _subtitleText.text = text;
-            _subtitleText.color = color;
-        }
-    }
-
     public void SetClashGaugeVisible(bool visible)
     {
         if (_gaugeHolderGo != null) _gaugeHolderGo.SetActive(visible);
+    }
+
+    public void SetRound(int currentRound1Based, int totalRounds, int roundsWon)
+    {
+        _totalRounds = Mathf.Max(1, totalRounds);
+        if (_subText != null)
+        {
+            if (roundsWon >= _totalRounds)
+                _subText.text = "ALL CLASHES SHATTERED!";
+            else if (currentRound1Based >= _totalRounds)
+                _subText.text = $"FINAL CLASH  {currentRound1Based} / {_totalRounds}";
+            else
+                _subText.text = $"CLASH  {currentRound1Based} / {_totalRounds}";
+        }
+
+        for (int i = 0; i < _roundPipImgs.Count; i++)
+        {
+            if (_roundPipImgs[i] == null) continue;
+            if (i < roundsWon)
+                _roundPipImgs[i].color = new Color(0.18f, 0.98f, 1f, 1f); // Won = glowing cyan
+            else if (i == currentRound1Based - 1)
+                _roundPipImgs[i].color = new Color(1f, 0.85f, 0.25f, 1f); // Active = bright gold
+            else
+                _roundPipImgs[i].color = new Color(0.35f, 0.14f, 0.20f, 0.88f); // Remaining = crimson dim
+        }
     }
 
     public void SetProgress(float progress, bool mashedThisFrame)

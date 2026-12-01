@@ -124,6 +124,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private int _p2DashesRemaining;
     private int _p2DashIndex;
     private float _homingFireTimer;
+    private int _homingShotIndex;
     private bool _spikesWave2Fired;
     private bool _inClashPose;
     private bool _cutsceneDrivingPosition;
@@ -1154,14 +1155,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     }
 
     // -------------------------------------------------------------------------
-    // Phase 1/2 Attack 3: 5-6s Homing Missile Barrage (MDBP1_Attack3 looped + Projectiles2)
+    // Phase 1/2 Attack 3: 2s Rapid Homing Missile Salvo (3-4/sec, MDBP1_Attack3 looped + Projectiles2)
     // -------------------------------------------------------------------------
     private void EnterAttackHomingBarrage()
     {
         FacePlayer();
         _state = BossState.AttackHomingBarrage;
-        _stateTimer = UnityEngine.Random.Range(5.2f, 5.9f); // 5-6 second barrage!
-        _homingFireTimer = 0.25f;
+        _stateTimer = 2.0f; // Compact, intense 2-second rapid missile salvo!
+        _homingFireTimer = 0.08f;
+        _homingShotIndex = 0;
         _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
         _squashScale = new Vector2(0.88f, 1.15f);
 
@@ -1186,7 +1188,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         FacePlayer();
         _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
 
-        // Keep MDBP1_Attack3 looped continuously during the 5-6s barrage
+        // Keep MDBP1_Attack3 looped continuously during the 2s rapid salvo
         if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("HomingCast") && !customSpriteAnimator.IsPlayingState("HomingCast"))
         {
             customSpriteAnimator.Play("HomingCast");
@@ -1195,7 +1197,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _homingFireTimer -= Time.fixedDeltaTime;
         if (_homingFireTimer <= 0f)
         {
-            _homingFireTimer = _phase >= 2 ? 0.38f : 0.48f;
+            // 3.45 bullets/sec in Phase 1 (7 missiles in 2s), 4.0 bullets/sec in Phase 2 (8 missiles in 2s)
+            _homingFireTimer = _phase >= 2 ? 0.25f : 0.29f;
             LaunchHomingMissile();
         }
 
@@ -1213,8 +1216,14 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             if (orbFrames != null && orbFrames.Length > 0) _cachedMyDoomOrbSprite = orbFrames[0];
         }
 
-        Vector2 spawnPos = (Vector2)transform.position + new Vector2(_facing * 0.75f, 1.65f);
-        Vector2 launchDir = new Vector2(_facing * 0.82f, UnityEngine.Random.Range(0.35f, 0.95f)).normalized;
+        // Fan launch heights & upward arcs across the rapid 3-4/sec salvo so missiles spread dramatically
+        float[] fanY = { 0.28f, 0.72f, 1.05f, 0.50f };
+        float arcY = fanY[_homingShotIndex % fanY.Length] + UnityEngine.Random.Range(-0.10f, 0.10f);
+        float spawnOffY = 1.45f + (_homingShotIndex % 3) * 0.22f;
+        _homingShotIndex++;
+
+        Vector2 spawnPos = (Vector2)transform.position + new Vector2(_facing * 0.78f, spawnOffY);
+        Vector2 launchDir = new Vector2(_facing * 0.88f, Mathf.Clamp(arcY, 0.16f, 1.15f)).normalized;
         float speed = _phase >= 2 ? 15.2f : 12.8f;
         float turnDeg = _phase >= 2 ? 270f : 225f;
 
@@ -1227,7 +1236,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             damage: 16f);
 
         JuiceManager.SpawnHitSlashCross(spawnPos, 15f, new Color(1f, 0.28f, 0.42f, 1f), 0.75f);
-        AudioManager.Play("sfx_shoot", 0.75f, UnityEngine.Random.Range(0.78f, 0.94f));
+        AudioManager.Play("sfx_shoot", 0.72f, UnityEngine.Random.Range(0.80f, 0.98f));
     }
 
     // -------------------------------------------------------------------------
@@ -1822,14 +1831,13 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             if (playerAnim != null) playerAnim.SetCutsceneOverride("Idle", 1f);
         }
 
-        // Launch widescreen cinema overlay immediately (letterbox slides in smoothly, gauge hidden until clash!)
+        // Launch widescreen cinema overlay immediately (dynamic moving black bars, ZERO text in bars, ZERO brightness dimming!)
+        const int totalClashRounds = 3;
         if (_clashUI != null) Destroy(_clashUI.gameObject);
-        _clashUI = BossFinalClashUI.Create(showGaugeImmediately: false);
-        _clashUI.SetLetterboxHeight(108f);
-        _clashUI.SetAtmosphereDarkness(0.36f, new Color(0.10f, 0.01f, 0.04f, 1f));
-        _clashUI.SetSpeedLines(0.22f, new Color(1f, 0.18f, 0.40f, 1f));
-        _clashUI.SetTopCaption("[ CRITICAL ERROR // CORE CONTAINMENT BREACHED ]", new Color(1f, 0.28f, 0.44f, 0.96f));
-        _clashUI.SetSubtitle("MYDOOM.EXE IS OVERWRITING THE SECTOR...", new Color(1f, 0.92f, 0.95f, 1f));
+        _clashUI = BossFinalClashUI.Create(showGaugeImmediately: false, totalRounds: totalClashRounds);
+        _clashUI.SetLetterboxMotion(baseHeightPx: 108f, breathAmpPx: 6f, breathFreq: 3.4f, continuousTiltAmpDeg: 0.45f);
+        _clashUI.PulseLetterbox(28f, 1.8f);
+        _clashUI.SetSpeedLines(0.24f, new Color(1f, 0.18f, 0.40f, 1f));
 
         // Frame player slightly left of center & boss slightly right of center on the ground
         Vector3 playerAnchor = new Vector3(arenaMidX - 2.6f, floorY + 0.55f, 0f);
@@ -1845,7 +1853,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         JuiceManager.SlowMo(0.28f, 0.38f);
         JuiceManager.ZoomPunch(-0.55f);
-        JuiceManager.Shake(0.68f);
+        JuiceManager.Shake(0.75f);
         JuiceManager.TriggerImpactFlash(new Color(1f, 0.16f, 0.38f, 0.36f), 0.16f);
         JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.18f, 0.45f, 0.95f), 0.5f, 5.8f, 0.46f);
         JuiceManager.SpawnHitRing(HitTransform.position, Color.white, 0.3f, 3.6f, 0.28f);
@@ -1856,6 +1864,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         float morphT = 0f;
         const float morphDur = 0.88f;
         float morphEmberTimer = 0f;
+        float morphShakeTimer = 0f;
         Vector3 bossStartPos = transform.position;
         Vector3 playerStartPos = _playerController != null ? _playerController.transform.position : playerAnchor;
         while (morphT < morphDur)
@@ -1876,6 +1885,12 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 Vector3 orbitOffset = new Vector3(UnityEngine.Random.Range(-1.4f, 1.4f), UnityEngine.Random.Range(0.2f, 2.2f), 0f);
                 JuiceManager.SpawnRisingEmber(transform.position + orbitOffset, new Color(1f, 0.18f, 0.42f, 1f));
             }
+            morphShakeTimer -= Time.unscaledDeltaTime;
+            if (morphShakeTimer <= 0f)
+            {
+                morphShakeTimer = 0.14f;
+                JuiceManager.Shake(0.16f);
+            }
             yield return null;
         }
         transform.position = bossGroundAnchor;
@@ -1885,19 +1900,18 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("FP_ScreamIntro"))
             customSpriteAnimator.Play("FP_ScreamIntro", forceRestart: true);
 
-        // Tight cinematic close-up straight onto MyDoom's roaring maw!
+        // Tight cinematic close-up straight onto MyDoom's roaring maw + throbbing dynamic bars!
         if (cam != null)
             cam.SetCinematicFocus(bossGroundAnchor + Vector3.up * 1.45f, 3.35f);
         if (_clashUI != null)
         {
-            _clashUI.SetAtmosphereDarkness(0.50f, new Color(0.16f, 0.01f, 0.05f, 1f));
+            _clashUI.SetLetterboxMotion(baseHeightPx: 120f, breathAmpPx: 14f, breathFreq: 9.0f, continuousTiltAmpDeg: 1.15f);
+            _clashUI.PulseLetterbox(32f, -2.2f);
             _clashUI.SetSpeedLines(0.58f, new Color(1f, 0.18f, 0.40f, 1f));
-            _clashUI.SetTopCaption("[ WARNING // SIGNAL CORRUPTION AT 999% ]", new Color(1f, 0.22f, 0.38f, 1f));
-            _clashUI.SetSubtitle("MYDOOM.EXE:  \"YOU CANNOT DELETE ME...!!\"", new Color(1f, 0.40f, 0.54f, 1f));
         }
 
         AudioManager.Play("sfx_explosion", 0.88f, 0.52f);
-        JuiceManager.Shake(0.60f);
+        JuiceManager.Shake(0.68f);
         JuiceManager.ZoomPunch(-0.35f);
         JuiceManager.TriggerImpactFlash(new Color(1f, 0.12f, 0.32f, 0.28f), 0.12f);
         yield return new WaitForSeconds(0.55f);
@@ -1909,6 +1923,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         float screamElapsed = 0f;
         const float screamLoopDuration = 3.20f;
         float ringPulseTimer = 0f;
+        float screamRumbleTimer = 0f;
         int screamPulseIdx = 0;
         while (screamElapsed < screamLoopDuration)
         {
@@ -1919,6 +1934,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             }
             screamElapsed += Time.deltaTime;
             ringPulseTimer -= Time.deltaTime;
+            screamRumbleTimer -= Time.deltaTime;
             _squashScale = new Vector2(1.0f + 0.09f * Mathf.Sin(Time.time * 34f), 1.0f + 0.09f * Mathf.Cos(Time.time * 34f));
 
             // Courier braces against the roaring sonic shockwave
@@ -1928,11 +1944,19 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 _playerController.transform.position = playerAnchor + new Vector3(windJitter, 0f, 0f);
             }
 
+            if (screamRumbleTimer <= 0f)
+            {
+                screamRumbleTimer = 0.09f;
+                JuiceManager.Shake(0.18f);
+            }
+
             if (ringPulseTimer <= 0f)
             {
                 ringPulseTimer = 0.34f;
                 screamPulseIdx++;
-                JuiceManager.Shake(0.38f);
+                JuiceManager.Shake(0.46f);
+                if (_clashUI != null)
+                    _clashUI.PulseLetterbox(24f, screamPulseIdx % 2 == 0 ? 1.85f : -1.85f);
                 JuiceManager.SpawnHitRing(HitTransform.position, new Color(1f, 0.16f, 0.38f, 0.92f), 0.55f, 6.0f, 0.36f);
                 if (screamPulseIdx % 2 == 0)
                 {
@@ -1949,17 +1973,17 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         AudioManager.SetBGMOverdrive(true, 1.25f, 2.2f);
         AudioManager.Play("sfx_dash", 1.0f, 0.62f);
         AudioManager.Play("sfx_explosion", 0.65f, 0.95f);
-        JuiceManager.Shake(0.52f);
+        JuiceManager.Shake(0.58f);
         JuiceManager.ZoomPunch(0.45f);
         JuiceManager.SpawnLandPlume(transform.position + Vector3.up * 0.4f, 1.9f, new Color(1f, 0.22f, 0.42f, 0.92f));
         JuiceManager.SpawnHitRing(transform.position + Vector3.up * 0.5f, new Color(1f, 0.24f, 0.44f, 0.9f), 0.4f, 4.8f, 0.32f);
 
         if (_clashUI != null)
         {
-            _clashUI.SetAtmosphereDarkness(0.42f, new Color(0.06f, 0.01f, 0.06f, 1f));
+            // Bars sweep wider during sky ascent for massive vertical headroom, then tighten as orbital dive approaches!
+            _clashUI.SetLetterboxMotion(baseHeightPx: 74f, breathAmpPx: 8f, breathFreq: 4.5f, continuousTiltAmpDeg: 0.4f);
+            _clashUI.PulseLetterbox(-24f, 1.4f);
             _clashUI.SetSpeedLines(0.38f, new Color(1f, 0.22f, 0.40f, 1f));
-            _clashUI.SetTopCaption("[ ORBITAL DIVE DETECTED // MAXIMUM OVERDRIVE ]", new Color(1f, 0.78f, 0.24f, 1f));
-            _clashUI.SetSubtitle("STAND YOUR GROUND — PREPARE TO CLASH!!", Color.white);
         }
 
         // Move courier to arena center ready for the sky-dive clash
@@ -1981,6 +2005,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         const float skyDuration = 3.0f;
         float ghostTimer = 0f;
         float skyRainTimer = 0f;
+        float skyShakeTimer = 0f;
         while (skyElapsed < skyDuration)
         {
             if (_playerHealth == null || _playerHealth.isDead)
@@ -1996,7 +2021,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             float easeRise = riseT * riseT;
             transform.position = Vector3.Lerp(liftStart, skyPos, easeRise);
 
-            // Dynamic camera choreography: track ascent skyward, then pull wide onto the lone courier under the orbital beam!
+            // Dynamic camera & letterbox choreography: wide open sky tracking -> tightening focus onto lone courier!
             if (cam != null)
             {
                 if (skyElapsed < 0.90f)
@@ -2007,8 +2032,13 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 }
                 else
                 {
-                    cam.SetCinematicFocus(clashPlayerPos + Vector3.up * 2.25f, Mathf.Lerp(6.2f, 5.4f, t));
+                    cam.SetCinematicFocus(clashPlayerPos + Vector3.up * 2.25f, Mathf.Lerp(6.2f, 5.3f, t));
                 }
+            }
+            if (_clashUI != null && skyElapsed >= 0.95f)
+            {
+                float tightenT = Mathf.Clamp01((skyElapsed - 0.95f) / (skyDuration - 0.95f));
+                _clashUI.SetLetterboxMotion(Mathf.Lerp(74f, 124f, tightenT), Mathf.Lerp(8f, 16f, tightenT), Mathf.Lerp(4.5f, 11f, tightenT), Mathf.Lerp(0.4f, 1.2f, tightenT));
             }
 
             if (riseT < 1f)
@@ -2043,9 +2073,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 beaconSr.color = new Color(1f, 0.12f, 0.28f, pulse);
                 _cutsceneBeaconGo.transform.localScale = new Vector3(Mathf.Lerp(2.8f, 0.75f, t), 14.0f, 1f);
             }
-            if (skyElapsed > 1.7f && UnityEngine.Random.value < 0.28f)
+            skyShakeTimer -= Time.deltaTime;
+            if (skyElapsed > 1.35f && skyShakeTimer <= 0f)
             {
-                JuiceManager.Shake(0.16f);
+                skyShakeTimer = Mathf.Lerp(0.14f, 0.06f, t);
+                JuiceManager.Shake(Mathf.Lerp(0.12f, 0.26f, t));
             }
             yield return null;
         }
@@ -2056,15 +2088,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             _cutsceneBeaconGo = null;
         }
 
-        // === STAGE 4: SKY-DIVE DESCENT & INTERACTIVE BUTTON-MASH CLASH ===
+        // === STAGE 4: MULTI-ROUND SKY-DIVE DESCENT & HARDER BUTTON-MASH CLASH GAUNTLET (3 ROUNDS!) ===
         // Switch to MDFP_Anim2 LAST sprite flipped vertically (flipY = true) so the jagged mouth is at the BOTTOM biting straight down!
         _inClashPose = true;
         if (bodyRenderer != null) bodyRenderer.flipY = true;
         if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("FP_Clash"))
             customSpriteAnimator.Play("FP_Clash", forceRestart: true);
 
-        bool clashWon = false;
-        while (!clashWon)
+        int roundsWon = 0;
+        while (roundsWon < totalClashRounds)
         {
             if (_playerHealth == null || _playerHealth.isDead)
             {
@@ -2072,47 +2104,58 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 yield break;
             }
 
-            // Plunge straight down jaws-first from the sky onto the courier's raised cyber-blade!
+            int currentRound1Based = roundsWon + 1;
+            float roundFactor = roundsWon / (float)Mathf.Max(1, totalClashRounds - 1); // 0.0, 0.5, 1.0
+
+            // Plunge straight down jaws-first from the sky onto the courier's raised cyber-blade (faster every round!)
             Vector3 diveStart = new Vector3(arenaMidX, floorY + 14.5f, 0f);
             Vector3 clashMeetPos = new Vector3(arenaMidX, floorY + 2.48f, 0f);
             transform.position = diveStart;
-            AudioManager.Play("sfx_dash", 1.0f, 0.55f);
+            AudioManager.Play("sfx_dash", 1.0f, 0.55f + roundsWon * 0.10f);
             if (_clashUI != null)
+            {
                 _clashUI.SetSpeedLines(0.92f, new Color(1f, 0.18f, 0.36f, 1f));
+                _clashUI.PulseLetterbox(22f, roundsWon % 2 == 0 ? -1.8f : 1.8f);
+            }
 
             float diveT = 0f;
-            const float diveDur = 0.36f;
+            float diveDur = Mathf.Lerp(0.36f, 0.25f, roundFactor);
             while (diveT < diveDur)
             {
                 diveT += Time.deltaTime;
                 float k = Mathf.Clamp01(diveT / diveDur);
                 transform.position = Vector3.Lerp(diveStart, clashMeetPos, k * k);
                 if (cam != null)
-                    cam.SetCinematicFocus(Vector3.Lerp(clashPlayerPos + Vector3.up * 3.0f, clashPlayerPos + Vector3.up * 1.45f, k), Mathf.Lerp(5.4f, 4.10f, k));
+                    cam.SetCinematicFocus(Vector3.Lerp(clashPlayerPos + Vector3.up * 3.0f, clashPlayerPos + Vector3.up * 1.45f, k), Mathf.Lerp(5.3f, 4.05f, k));
                 if (bodyRenderer != null)
-                    SpriteAfterimageGhost.Spawn(bodyRenderer, new Color(1f, 0.15f, 0.38f, 0.62f), 0.20f, -1);
+                    SpriteAfterimageGhost.Spawn(bodyRenderer, new Color(1f, 0.15f, 0.38f, 0.65f), 0.20f, -1);
                 yield return null;
             }
             transform.position = clashMeetPos;
 
-            // Impact lock!
+            // Impact lock + heavy slam shake + cinematic bar squeeze!
             if (playerAnim != null) playerAnim.SetCutsceneOverride("AttackAir", 1f);
             JuiceManager.Hitstop(0.09f);
-            JuiceManager.Shake(0.74f);
-            JuiceManager.ZoomPunch(-0.50f);
-            JuiceManager.TriggerImpactFlash(new Color(1f, 0.96f, 0.88f, 0.38f), 0.12f);
-            JuiceManager.SpawnHitRing(clashPlayerPos + Vector3.up * 0.95f, Color.white, 0.45f, 5.0f, 0.34f);
-            JuiceManager.SpawnHitRing(clashPlayerPos + Vector3.up * 0.95f, new Color(0.28f, 0.98f, 1f, 1f), 0.30f, 3.6f, 0.26f);
-            JuiceManager.SpawnHitSlashCross(clashPlayerPos + Vector3.up * 0.95f, 0f, new Color(0.35f, 0.98f, 1f, 1f), 1.85f);
+            JuiceManager.Shake(0.82f + roundsWon * 0.08f);
+            JuiceManager.ZoomPunch(-0.54f);
+            JuiceManager.TriggerImpactFlash(new Color(1f, 0.96f, 0.88f, 0.40f), 0.12f);
+            JuiceManager.SpawnHitRing(clashPlayerPos + Vector3.up * 0.95f, Color.white, 0.45f, 5.2f, 0.34f);
+            JuiceManager.SpawnHitRing(clashPlayerPos + Vector3.up * 0.95f, new Color(0.28f, 0.98f, 1f, 1f), 0.30f, 3.8f, 0.26f);
+            JuiceManager.SpawnHitSlashCross(clashPlayerPos + Vector3.up * 0.95f, 0f, new Color(0.35f, 0.98f, 1f, 1f), 1.90f);
             AudioManager.PlayParry();
-            AudioManager.Play("sfx_explosion", 0.65f, 0.82f);
+            AudioManager.Play("sfx_explosion", 0.70f, 0.82f + roundsWon * 0.08f);
 
-            if (_clashUI == null) _clashUI = BossFinalClashUI.Create(showGaugeImmediately: true);
+            if (_clashUI == null) _clashUI = BossFinalClashUI.Create(showGaugeImmediately: true, totalRounds: totalClashRounds);
             _clashUI.SetClashGaugeVisible(true);
-            _clashUI.SetAtmosphereDarkness(0.46f, new Color(0.06f, 0.01f, 0.04f, 1f));
-            _clashUI.SetSpeedLines(0.86f, new Color(1f, 0.20f, 0.38f, 1f));
-            _clashUI.SetTopCaption("[ FINAL OVERRIDE // BLADE VS FANGS ]", new Color(0.28f, 0.98f, 1f, 1f));
-            _clashUI.SetSubtitle("HOLD THE LINE! MASH TO SHATTER MYDOOM.EXE!", new Color(0.95f, 1f, 1f, 1f));
+            _clashUI.SetRound(currentRound1Based, totalClashRounds, roundsWon);
+            _clashUI.SetHeadline(
+                currentRound1Based >= totalClashRounds
+                    ? "[ FINAL CLASH!! MASH FAST TO SHATTER MYDOOM! ]"
+                    : "[ MASH ATTACK / CLICK / SPACE TO OVERPOWER! ]",
+                Color.white);
+            _clashUI.SetLetterboxMotion(baseHeightPx: 128f + roundsWon * 6f, breathAmpPx: 12f + roundsWon * 4f, breathFreq: 10f + roundsWon * 3f, continuousTiltAmpDeg: 0.9f + roundsWon * 0.35f);
+            _clashUI.PulseLetterbox(36f, roundsWon % 2 == 0 ? 2.6f : -2.6f);
+            _clashUI.SetSpeedLines(0.86f + roundsWon * 0.06f, new Color(1f, 0.20f, 0.38f, 1f));
 
             // Spawn blazing energy clash core between boss's downward mouth and courier's raised cyber-blade
             if (_cutsceneClashCoreGo != null) Destroy(_cutsceneClashCoreGo);
@@ -2131,9 +2174,13 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             coreInnerSr.color = Color.white;
             coreInnerSr.sortingOrder = 27;
 
-            float progress = 0.38f;
+            // Harder escalating clash tuning across all 3 rounds!
+            float progress = Mathf.Lerp(0.34f, 0.26f, roundFactor);
+            float basePressure = Mathf.Lerp(0.205f, 0.285f, roundFactor);
+            float mashGain = Mathf.Lerp(0.068f, 0.060f, roundFactor);
             float clashTime = 0f;
             float clashSparkTimer = 0f;
+            float clashRumbleTimer = 0f;
             float coreMashPulse = 0f;
             int mashCount = 0;
 
@@ -2148,8 +2195,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 float dt = Time.unscaledDeltaTime;
                 clashTime += dt;
 
-                // Boss steadily presses downward (slightly escalating tension)
-                float bossPressure = 0.135f + Mathf.Min(0.06f, clashTime * 0.008f);
+                // Boss presses down aggressively with escalating tension each second & each round!
+                float bossPressure = basePressure + Mathf.Min(0.09f, clashTime * (0.012f + roundsWon * 0.002f));
                 progress -= bossPressure * dt;
 
                 // Detect ANY attack / jump / mouse click / action button mash!
@@ -2170,12 +2217,14 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 if (mashed)
                 {
                     mashCount++;
-                    progress += 0.078f;
+                    progress += mashGain;
                     coreMashPulse = 1f;
                     _squashScale = new Vector2(1.18f, 0.84f);
                     HitFlashHelper.TriggerWhiteFlash(this, bodyRenderer, 0.05f);
-                    JuiceManager.Shake(0.18f);
-                    JuiceManager.ZoomPunch(-0.12f);
+                    JuiceManager.Shake(0.22f + roundsWon * 0.03f);
+                    JuiceManager.ZoomPunch(-0.13f);
+                    if (_clashUI != null)
+                        _clashUI.PulseLetterbox(15f, mashCount % 2 == 0 ? 1.45f : -1.45f);
                     Vector3 sparkPoint = clashPlayerPos + Vector3.up * 1.02f;
                     JuiceManager.SpawnHitSlashCross(sparkPoint, UnityEngine.Random.Range(-45f, 45f), new Color(0.35f, 0.98f, 1f, 1f), 1.25f);
                     JuiceManager.SpawnImpactSparks(sparkPoint, new Color(0.45f, 0.98f, 1f, 1f), 0f);
@@ -2187,11 +2236,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
                 // Boss physically pushed HIGHER as courier overpowers, pressed LOWER as boss dominates!
                 float targetBossY = Mathf.Lerp(floorY + 1.55f, floorY + 3.85f, progress);
-                float jitterX = UnityEngine.Random.Range(-0.10f, 0.10f);
+                float jitterX = UnityEngine.Random.Range(-0.11f, 0.11f);
                 transform.position = new Vector3(arenaMidX + jitterX, targetBossY, 0f);
                 if (_playerController != null)
                 {
-                    _playerController.transform.position = clashPlayerPos + new Vector3(UnityEngine.Random.Range(-0.045f, 0.045f), 0f, 0f);
+                    _playerController.transform.position = clashPlayerPos + new Vector3(UnityEngine.Random.Range(-0.05f, 0.05f), 0f, 0f);
                     if (playerRb != null) playerRb.linearVelocity = Vector2.zero;
                 }
 
@@ -2206,18 +2255,32 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                         coreRingSr.color = Color.Lerp(new Color(1f, 0.18f, 0.36f, 0.92f), new Color(0.24f, 0.98f, 1f, 0.96f), progress);
                 }
 
-                // Camera dynamically tightens at peak drama (near victory or near defeat)
+                // Camera dynamically tightens & cinematic bars squeeze inward at peak clash tension!
+                float climaxIntensity = Mathf.Abs(progress - 0.5f) * 2f;
                 if (cam != null)
                 {
-                    float climaxIntensity = Mathf.Abs(progress - 0.5f) * 2f;
-                    float dynOrtho = Mathf.Lerp(4.15f, 3.55f, climaxIntensity);
+                    float dynOrtho = Mathf.Lerp(4.10f, 3.48f, climaxIntensity);
                     cam.SetCinematicFocus(clashPlayerPos + Vector3.up * Mathf.Lerp(1.25f, 1.65f, progress), dynOrtho);
+                }
+                if (_clashUI != null)
+                {
+                    float barBase = Mathf.Lerp(122f, 152f, climaxIntensity) + roundsWon * 5f;
+                    _clashUI.SetLetterboxMotion(barBase, 12f + climaxIntensity * 8f, 11f + roundsWon * 3f, 0.85f + climaxIntensity * 0.85f);
+                }
+
+                // Continuous live camera tremor throughout the blade-vs-fangs struggle!
+                clashRumbleTimer -= dt;
+                if (clashRumbleTimer <= 0f)
+                {
+                    clashRumbleTimer = 0.065f;
+                    float tensionShake = Mathf.Lerp(0.14f, 0.28f, climaxIntensity) + roundsWon * 0.035f;
+                    JuiceManager.Shake(tensionShake);
                 }
 
                 clashSparkTimer -= dt;
                 if (clashSparkTimer <= 0f)
                 {
-                    clashSparkTimer = 0.075f;
+                    clashSparkTimer = 0.070f;
                     Vector3 sparkPoint = clashPlayerPos + Vector3.up * 1.02f;
                     JuiceManager.SpawnImpactSparks(sparkPoint, new Color(1f, 0.25f, 0.42f, 1f), 0f);
                     JuiceManager.SpawnImpactSparks(sparkPoint, new Color(0.25f, 0.98f, 1f, 1f), 0f);
@@ -2225,8 +2288,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
                 if (_clashUI != null) _clashUI.SetProgress(progress, mashed);
 
-                // Mirror clash progress onto boss HP bar so HUD visually drains as player pushes back!
-                _hitPoints = Mathf.Max(1, Mathf.CeilToInt((1f - progress) * maxHitPoints));
+                // Mirror multi-round clash progress smoothly onto boss HP bar across all 3 rounds!
+                float totalRemainingFrac = ((totalClashRounds - roundsWon) - progress) / totalClashRounds;
+                _hitPoints = Mathf.Max(1, Mathf.CeilToInt(Mathf.Clamp01(totalRemainingFrac) * maxHitPoints));
 
                 yield return null;
             }
@@ -2239,17 +2303,81 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
             if (progress >= 1f)
             {
-                clashWon = true;
+                roundsWon++;
+                if (_clashUI != null)
+                {
+                    _clashUI.SetProgress(1f, true);
+                    _clashUI.SetRound(Mathf.Min(roundsWon + 1, totalClashRounds), totalClashRounds, roundsWon);
+                }
+
+                // Intermediate round won (Round 1 or Round 2): violently repel MyDoom skyward for an even fiercer re-dive!
+                if (roundsWon < totalClashRounds)
+                {
+                    if (_clashUI != null)
+                    {
+                        _clashUI.SetHeadline($"CLASH {roundsWon} BROKEN!! MYDOOM REBOUNDS!", new Color(0.28f, 1f, 0.94f, 1f));
+                        _clashUI.PulseLetterbox(40f, roundsWon % 2 == 0 ? 3.0f : -3.0f);
+                        _clashUI.SetLetterboxMotion(84f, 10f, 7f, 0.6f);
+                    }
+
+                    JuiceManager.SlowMo(0.22f, 0.22f);
+                    JuiceManager.Shake(0.84f);
+                    JuiceManager.ZoomPunch(-0.56f);
+                    JuiceManager.TriggerImpactFlash(new Color(0.32f, 1f, 0.96f, 0.42f), 0.14f);
+                    JuiceManager.SpawnHitRing(HitTransform.position, new Color(0.25f, 1f, 0.95f, 1f), 0.45f, 5.4f, 0.34f);
+                    JuiceManager.SpawnHitSlashCross(HitTransform.position, roundsWon % 2 == 0 ? -38f : 38f, new Color(0.32f, 1f, 0.96f, 1f), 2.0f);
+                    JuiceManager.SpawnDirectionalDebris(HitTransform.position, 1f, new Color(1f, 0.2f, 0.42f, 1f), 7);
+                    JuiceManager.SpawnDirectionalDebris(HitTransform.position, -1f, new Color(0.25f, 0.98f, 1f, 1f), 7);
+                    AudioManager.PlayParry();
+                    AudioManager.Play("sfx_explosion", 0.85f, 0.88f + roundsWon * 0.12f);
+
+                    // Launch boss violently skyward with cyan/crimson afterimages before rebounding back down!
+                    Vector3 repelStart = transform.position;
+                    Vector3 repelPeak = new Vector3(arenaMidX, floorY + 15.0f, 0f);
+                    float repelT = 0f;
+                    const float repelDur = 0.38f;
+                    float repelGhostTimer = 0f;
+                    while (repelT < repelDur)
+                    {
+                        repelT += Time.unscaledDeltaTime;
+                        float rk = Mathf.Clamp01(repelT / repelDur);
+                        float easeOut = 1f - (1f - rk) * (1f - rk);
+                        transform.position = Vector3.Lerp(repelStart, repelPeak, easeOut);
+                        if (cam != null)
+                            cam.SetCinematicFocus(clashPlayerPos + Vector3.up * Mathf.Lerp(1.6f, 3.2f, easeOut), Mathf.Lerp(3.7f, 5.4f, easeOut));
+                        repelGhostTimer -= Time.unscaledDeltaTime;
+                        if (repelGhostTimer <= 0f && bodyRenderer != null)
+                        {
+                            repelGhostTimer = 0.04f;
+                            SpriteAfterimageGhost.Spawn(bodyRenderer, new Color(0.25f, 0.98f, 1f, 0.65f), 0.20f, -1);
+                        }
+                        yield return null;
+                    }
+
+                    // Brief tense pause in the sky before the next faster dive!
+                    if (_clashUI != null)
+                    {
+                        _clashUI.SetClashGaugeVisible(false);
+                        _clashUI.SetLetterboxMotion(126f, 16f, 14f, 1.3f);
+                    }
+                    float hoverWait = 0f;
+                    while (hoverWait < 0.34f)
+                    {
+                        hoverWait += Time.unscaledDeltaTime;
+                        if (UnityEngine.Random.value < 0.35f) JuiceManager.Shake(0.20f);
+                        yield return null;
+                    }
+                }
             }
             else
             {
-                // Player overpowered by boss: heavy knockback blow, then retry clash if courier survived!
+                // Player overpowered by boss: heavy knockback blow, then retry this round if courier survived!
                 if (_clashUI != null)
                 {
                     _clashUI.SetHeadline("OVERWHELMED!! BRACE FOR IMPACT!", new Color(1f, 0.22f, 0.28f, 1f));
-                    _clashUI.SetSubtitle("MYDOOM.EXE BREAKS THROUGH — RECOVER AND PUSH BACK!", new Color(1f, 0.4f, 0.45f, 1f));
+                    _clashUI.PulseLetterbox(42f, -3.2f);
                 }
-                JuiceManager.Shake(0.68f);
+                JuiceManager.Shake(0.78f);
                 JuiceManager.TriggerDamageGlitch(0.22f);
                 if (_playerHealth != null)
                     _playerHealth.TakeDamage(42f, PlayerHealth.DamageType.TTLDamage);
@@ -2258,7 +2386,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                     CleanupPhase3Cutscene();
                     yield break;
                 }
-                yield return new WaitForSeconds(0.9f);
+                yield return new WaitForSeconds(0.85f);
                 if (_clashUI != null) _clashUI.SetHeadline("[ MASH ATTACK / CLICK / SPACE TO OVERPOWER! ]", Color.white);
             }
         }
@@ -2267,11 +2395,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         if (_clashUI != null)
         {
             _clashUI.SetProgress(1f, true);
+            _clashUI.SetRound(totalClashRounds, totalClashRounds, totalClashRounds);
             _clashUI.SetHeadline("SYSTEM PURGED // OVERWRITE SHATTERED!", new Color(0.25f, 1f, 0.92f, 1f));
-            _clashUI.SetTopCaption("[ KERNEL RESTORED // THREAT TERMINATED ]", new Color(0.25f, 1f, 0.92f, 1f));
-            _clashUI.SetSubtitle("MYDOOM.EXE HAS BEEN COMPLETELY ERADICATED.", Color.white);
+            _clashUI.SetLetterboxMotion(baseHeightPx: 146f, breathAmpPx: 10f, breathFreq: 16f, continuousTiltAmpDeg: 1.5f);
+            _clashUI.PulseLetterbox(44f, 3.2f);
             _clashUI.SetSpeedLines(1.0f, new Color(0.22f, 0.98f, 1f, 1f));
-            _clashUI.SetAtmosphereDarkness(0.18f, new Color(0.02f, 0.14f, 0.18f, 1f));
         }
 
         _hitPoints = 0;
@@ -2286,7 +2414,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         {
             Vector3 strikePos = transform.position + strikeOffsets[s];
             HitFlashHelper.TriggerWhiteFlash(this, bodyRenderer, 0.08f);
-            JuiceManager.Shake(0.68f + s * 0.12f);
+            JuiceManager.Shake(0.75f + s * 0.14f);
+            if (_clashUI != null)
+                _clashUI.PulseLetterbox(32f, s % 2 == 0 ? -2.8f : 2.8f);
             JuiceManager.TriggerImpactFlash(s == 2 ? new Color(0.75f, 1f, 1f, 0.58f) : new Color(0.30f, 1f, 0.96f, 0.36f), s == 2 ? 0.22f : 0.10f);
             JuiceManager.SpawnHitSlashCross(strikePos, strikeAngles[s], new Color(0.32f, 1f, 0.96f, 1f), 2.0f + s * 0.35f);
             JuiceManager.SpawnHitRing(strikePos, s == 2 ? Color.white : new Color(0.25f, 1f, 0.95f, 1f), 0.45f, 4.8f + s * 1.2f, 0.36f);
@@ -2303,13 +2433,12 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             }
         }
 
-        // Open letterbox smoothly & pull camera wide as shattered boss rockets skyward and dissolves!
+        // Sweep letterbox smoothly wide open & pull camera back as shattered boss rockets skyward and dissolves!
         if (cam != null) cam.SetCinematicFocus(clashPlayerPos + Vector3.up * 2.2f, 5.8f);
         if (_clashUI != null)
         {
-            _clashUI.SetLetterboxHeight(0f);
+            _clashUI.SetLetterboxMotion(0f, 0f, 2f, 0f);
             _clashUI.SetSpeedLines(0f);
-            _clashUI.SetAtmosphereDarkness(0f);
         }
 
         float blastT = 0f;
