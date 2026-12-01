@@ -820,3 +820,284 @@ public class BossFinalClashUI : MonoBehaviour
         }
     }
 }
+
+/// <summary>
+/// Glowing Cyber Medkit dropped by the Boss every N landed hits (default: 10 hits -> heals +50 HP).
+/// Pops out in a bouncy arc onto the arena floor, clamps cleanly inside arena bounds,
+/// pulses with an emerald beacon halo, and magnetically pulls into the player when nearby.
+/// </summary>
+public class BossHealthPack : MonoBehaviour
+{
+    public static readonly List<BossHealthPack> ActivePacks = new List<BossHealthPack>();
+
+    private float _healAmount = 50f;
+    private float _floorY;
+    private float _minX;
+    private float _maxX;
+    private bool _hasBounds;
+    private Vector2 _velocity;
+    private bool _landed;
+    private int _bounces;
+    private float _age;
+    private float _lifetime = 20f;
+    private float _sparkTimer;
+    private bool _collected;
+
+    private SpriteRenderer _sr;
+    private Transform _glowTr;
+    private SpriteRenderer _glowSr;
+
+    private static Sprite _cachedMedkitSprite;
+    private static Sprite _cachedHaloSprite;
+
+    public static void ClearAll()
+    {
+        for (int i = ActivePacks.Count - 1; i >= 0; i--)
+        {
+            if (ActivePacks[i] != null) Destroy(ActivePacks[i].gameObject);
+        }
+        ActivePacks.Clear();
+    }
+
+    public static BossHealthPack Spawn(
+        Vector2 origin,
+        Vector2 launchVelocity,
+        float floorY,
+        float healAmount = 50f,
+        bool hasArenaBounds = false,
+        float arenaMinX = 0f,
+        float arenaMaxX = 0f)
+    {
+        var go = new GameObject("BossHealthPack");
+        go.transform.position = origin;
+        var pack = go.AddComponent<BossHealthPack>();
+        pack.Initialize(launchVelocity, floorY, healAmount, hasArenaBounds, arenaMinX, arenaMaxX);
+        return pack;
+    }
+
+    private void OnEnable()
+    {
+        if (!ActivePacks.Contains(this)) ActivePacks.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        ActivePacks.Remove(this);
+    }
+
+    private void Initialize(Vector2 launchVel, float floorY, float healAmount, bool hasBounds, float minX, float maxX)
+    {
+        _velocity = launchVel;
+        _floorY = floorY;
+        _healAmount = Mathf.Max(1f, healAmount);
+        _hasBounds = hasBounds;
+        _minX = Mathf.Min(minX, maxX) + 1.4f;
+        _maxX = Mathf.Max(minX, maxX) - 1.4f;
+
+        _sr = gameObject.AddComponent<SpriteRenderer>();
+        _sr.sprite = GetMedkitSprite();
+        _sr.color = Color.white;
+        _sr.sortingOrder = 18;
+        transform.localScale = new Vector3(1.15f, 1.15f, 1f);
+
+        var glowGo = new GameObject("MedkitHalo");
+        glowGo.transform.SetParent(transform, false);
+        _glowTr = glowGo.transform;
+        _glowSr = glowGo.AddComponent<SpriteRenderer>();
+        _glowSr.sprite = GetHaloSprite();
+        _glowSr.color = new Color(0.18f, 1f, 0.56f, 0.42f);
+        _glowSr.sortingOrder = 17;
+
+        var col = gameObject.AddComponent<CircleCollider2D>();
+        col.isTrigger = true;
+        col.radius = 0.85f;
+    }
+
+    private void Update()
+    {
+        if (_collected) return;
+
+        float dt = Time.deltaTime;
+        _age += dt;
+        if (_age >= _lifetime)
+        {
+            Destroy(gameObject);
+            return;
+        }
+
+        float restY = _floorY + 0.58f;
+        if (!_landed)
+        {
+            _velocity.y -= 21f * dt;
+            Vector3 pos = transform.position + (Vector3)(_velocity * dt);
+            if (_hasBounds && _minX <= _maxX)
+            {
+                if (pos.x < _minX) { pos.x = _minX; _velocity.x = Mathf.Abs(_velocity.x) * 0.5f; }
+                else if (pos.x > _maxX) { pos.x = _maxX; _velocity.x = -Mathf.Abs(_velocity.x) * 0.5f; }
+            }
+
+            if (pos.y <= restY && _velocity.y < 0f)
+            {
+                pos.y = restY;
+                if (_bounces == 0)
+                {
+                    _bounces++;
+                    _velocity.y = Mathf.Abs(_velocity.y) * 0.36f;
+                    _velocity.x *= 0.55f;
+                }
+                else
+                {
+                    _landed = true;
+                    _velocity = Vector2.zero;
+                }
+            }
+            transform.position = pos;
+        }
+        else
+        {
+            // Gentle inviting hover bob on the arena floor
+            float bob = Mathf.Sin(_age * 5.2f) * 0.10f;
+            transform.position = new Vector3(transform.position.x, restY + bob, 0f);
+        }
+
+        // Soft magnetic pull + guaranteed pickup proximity check (even mid-dash!)
+        var ph = PlayerHealth.Instance;
+        if (ph == null) ph = FindAnyObjectByType<PlayerHealth>();
+        if (ph != null && !ph.isDead && _age > 0.22f)
+        {
+            Vector2 pCenter = (Vector2)ph.transform.position + Vector2.up * 0.45f;
+            Vector2 toPlayer = pCenter - (Vector2)transform.position;
+            float dist = toPlayer.magnitude;
+            if (dist <= 1.05f)
+            {
+                Collect(ph);
+                return;
+            }
+            if (dist <= 2.8f)
+            {
+                _landed = false;
+                transform.position = Vector3.MoveTowards(transform.position, pCenter, 10.5f * dt);
+            }
+        }
+
+        // Pulsing emerald halo & soft despawn blink in the final 3 seconds
+        float pulse = 1.25f + 0.28f * Mathf.Sin(_age * 7.5f);
+        if (_glowTr != null) _glowTr.localScale = new Vector3(pulse, pulse, 1f);
+        if (_glowSr != null) _glowSr.color = new Color(0.18f, 1f, 0.56f, 0.28f + 0.20f * Mathf.Abs(Mathf.Sin(_age * 7.5f)));
+
+        if (_sr != null && _age > _lifetime - 3.0f)
+        {
+            bool vis = Mathf.FloorToInt(_age * 10f) % 2 == 0;
+            _sr.enabled = vis;
+            if (_glowSr != null) _glowSr.enabled = vis;
+        }
+
+        _sparkTimer -= dt;
+        if (_sparkTimer <= 0f)
+        {
+            _sparkTimer = 0.26f;
+            JuiceManager.SpawnRisingEmber(transform.position + new Vector3(UnityEngine.Random.Range(-0.25f, 0.25f), 0f, 0f), new Color(0.22f, 1f, 0.58f, 0.9f));
+        }
+    }
+
+    private void OnTriggerEnter2D(Collider2D other)
+    {
+        if (_collected || _age <= 0.16f || other == null) return;
+        var ph = other.GetComponentInParent<PlayerHealth>();
+        if (ph != null && !ph.isDead)
+        {
+            Collect(ph);
+        }
+    }
+
+    private void Collect(PlayerHealth ph)
+    {
+        if (_collected || ph == null || ph.isDead) return;
+        _collected = true;
+
+        ph.Heal(_healAmount);
+        JuiceManager.SpawnHitRing(transform.position, new Color(0.22f, 1f, 0.62f, 0.95f), 0.30f, 2.35f, 0.28f);
+        JuiceManager.SpawnImpactSparks(transform.position, new Color(0.28f, 1f, 0.65f, 1f), 0f);
+        JuiceManager.SpawnDamageNumber(transform.position + Vector3.up * 0.55f, $"MEDKIT +{Mathf.RoundToInt(_healAmount)} HP", new Color(0.25f, 1f, 0.62f, 1f), 1.15f);
+        AudioManager.Play("sfx_powerup", 0.95f, 1.32f);
+        Destroy(gameObject);
+    }
+
+    private static Sprite GetMedkitSprite()
+    {
+        if (_cachedMedkitSprite != null) return _cachedMedkitSprite;
+
+        const int s = 20;
+        var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+        tex.filterMode = FilterMode.Point;
+        Color clear = new Color(0f, 0f, 0f, 0f);
+        Color rim = new Color(0.95f, 1f, 0.97f, 1f);
+        Color body = new Color(0.08f, 0.14f, 0.16f, 1f);
+        Color cross = new Color(0.18f, 1f, 0.54f, 1f);
+        Color crossHi = new Color(0.68f, 1f, 0.84f, 1f);
+
+        for (int y = 0; y < s; y++)
+        {
+            for (int x = 0; x < s; x++)
+            {
+                bool inBox = x >= 2 && x <= 17 && y >= 3 && y <= 16;
+                bool inHandle = x >= 7 && x <= 12 && y >= 17 && y <= 18;
+                if (!inBox && !inHandle)
+                {
+                    tex.SetPixel(x, y, clear);
+                    continue;
+                }
+                if (inHandle)
+                {
+                    bool handleHole = x >= 8 && x <= 11 && y == 17;
+                    tex.SetPixel(x, y, handleHole ? clear : rim);
+                    continue;
+                }
+                bool isBorder = x == 2 || x == 17 || y == 3 || y == 16;
+                if (isBorder)
+                {
+                    tex.SetPixel(x, y, rim);
+                    continue;
+                }
+                bool inVertBar = x >= 8 && x <= 11 && y >= 6 && y <= 13;
+                bool inHorzBar = x >= 6 && x <= 13 && y >= 8 && y <= 11;
+                if (inVertBar || inHorzBar)
+                {
+                    bool highlight = (x == 9 && y >= 10) || (y == 10 && x <= 10);
+                    tex.SetPixel(x, y, highlight ? crossHi : cross);
+                }
+                else
+                {
+                    tex.SetPixel(x, y, body);
+                }
+            }
+        }
+        tex.Apply();
+        _cachedMedkitSprite = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f), 22f);
+        return _cachedMedkitSprite;
+    }
+
+    private static Sprite GetHaloSprite()
+    {
+        if (_cachedHaloSprite != null) return _cachedHaloSprite;
+
+        const int s = 32;
+        var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+        tex.filterMode = FilterMode.Bilinear;
+        float half = (s - 1) * 0.5f;
+        for (int y = 0; y < s; y++)
+        {
+            for (int x = 0; x < s; x++)
+            {
+                float dx = (x - half) / half;
+                float dy = (y - half) / half;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = r >= 1f ? 0f : Mathf.Pow(1f - r, 1.6f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+            }
+        }
+        tex.Apply();
+        _cachedHaloSprite = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f), 22f);
+        return _cachedHaloSprite;
+    }
+}

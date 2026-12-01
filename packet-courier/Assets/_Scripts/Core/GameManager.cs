@@ -17,6 +17,12 @@ public class GameManager : MonoBehaviour
     public float checkpointTTL;
     public string checkpointId;
 
+    [Header("Boss Phase Checkpoint")]
+    public bool hasBossPhaseCheckpoint;
+    public string bossCheckpointId;
+    public int bossCheckpointPhase;
+    public Vector3 bossCheckpointPosition;
+
     [Header("Run State")]
     public bool isInRun;
     public float runTime;
@@ -114,6 +120,7 @@ public class GameManager : MonoBehaviour
         dataBitsCollectedThisRun = 0;
         ledger.Clear();
         hasCheckpoint = false;
+        ClearBossPhaseCheckpoint();
         ledger.BeginSegment();
         Time.timeScale = 1;
         runTime = 0;
@@ -141,6 +148,7 @@ public class GameManager : MonoBehaviour
 
     public void RetrySegment()
     {
+        if (!hasCheckpoint) ClearBossPhaseCheckpoint();
         ledger.Retry();
         dataBitsCollectedThisRun = ledger.Bits;
         Time.timeScale = 1;
@@ -155,6 +163,7 @@ public class GameManager : MonoBehaviour
         isInRun = false;
         ledger.Clear();
         hasCheckpoint = false;
+        ClearBossPhaseCheckpoint();
         Time.timeScale = 1;
         state = GameState.Menu;
         LoadOrReload("Menu");
@@ -170,6 +179,7 @@ public class GameManager : MonoBehaviour
     {
         if (!isInRun) return;
         hasCheckpoint = false;
+        ClearBossPhaseCheckpoint();
 
         // If completing the dedicated initial Tutorial World (World 00), bank tutorial DataBits and graduate directly to World 1 Stage 1!
         if (TutorialWorldBuilder.IsTutorialWorldActive)
@@ -260,6 +270,23 @@ public class GameManager : MonoBehaviour
         checkpointId = id; checkpointPosition = position; checkpointTTL = ttl;
         hasCheckpoint = true;
         ledger.SaveCheckpoint();
+    }
+
+    public void SaveBossPhaseCheckpoint(string bossId, int phase, Vector3 playerRespawnPos, float fullTTL)
+    {
+        hasBossPhaseCheckpoint = true;
+        bossCheckpointId = bossId;
+        bossCheckpointPhase = Mathf.Max(1, phase);
+        bossCheckpointPosition = playerRespawnPos;
+        SaveCheckpoint($"boss_phase_{bossId}_p{bossCheckpointPhase}", playerRespawnPos, fullTTL);
+    }
+
+    public void ClearBossPhaseCheckpoint()
+    {
+        hasBossPhaseCheckpoint = false;
+        bossCheckpointId = null;
+        bossCheckpointPhase = 0;
+        bossCheckpointPosition = Vector3.zero;
     }
 
     public int AvailableDataBits => totalDataBits + (isInRun ? dataBitsCollectedThisRun : 0);

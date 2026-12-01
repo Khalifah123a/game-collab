@@ -76,7 +76,11 @@ public class LevelManager : MonoBehaviour
 
         if (gm.currentWorldIndex != worldIndex || gm.currentSegmentIndex != segmentIndex)
 
-        { gm.hasCheckpoint = false; gm.ledger.BeginSegment(); }
+        { gm.hasCheckpoint = false; gm.ClearBossPhaseCheckpoint(); gm.ledger.BeginSegment(); }
+
+        else if (!gm.hasCheckpoint)
+
+        { gm.ClearBossPhaseCheckpoint(); }
 
         gm.currentWorldIndex = worldIndex;
 

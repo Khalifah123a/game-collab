@@ -46,7 +46,9 @@ public class PlayerHealth : MonoBehaviour
         ttlCurrent = ttlMax;
         drainRate = GetUpgradedDrainRate();
         var gm = GameManager.Instance;
-        if (gm != null && gm.hasCheckpoint)
+        if (gm != null && gm.hasBossPhaseCheckpoint)
+            ttlCurrent = ttlMax;
+        else if (gm != null && gm.hasCheckpoint)
             ttlCurrent = Mathf.Clamp(Mathf.Max(gm.checkpointTTL, ttlMax * 0.7f), 0, ttlMax);
     }
 
@@ -54,8 +56,8 @@ public class PlayerHealth : MonoBehaviour
     {
         if (isDead || Time.timeScale == 0) return;
 
-        // Safe Zone, Dialogue, or Quiz Modal holds TTL steady: no drain while reading or interacting.
-        if (SafeZone.IsPlayerSafe || DialogUI.IsOpen || SoftwareQuizUI.IsQuizOpen)
+        // Safe Zone, Dialogue, Quiz Modal, or Boss Cutscene holds TTL steady: no passive drain while locked in cinematics.
+        if (SafeZone.IsPlayerSafe || DialogUI.IsOpen || SoftwareQuizUI.IsQuizOpen || Boss_Grounded.IsCutsceneActive)
         {
             JuiceManager.UpdateLowTTLHeartbeat(1f);
             OnTTLChanged?.Invoke(ttlCurrent, ttlMax);
