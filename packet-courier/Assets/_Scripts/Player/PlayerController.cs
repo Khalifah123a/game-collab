@@ -90,6 +90,7 @@ public class PlayerController : MonoBehaviour
     private float _wallJumpDirection;
     private float _footstepTimer;
     private float _wallSparksTimer;
+    private float _skidDustTimer;
     private float _lastJumpTime = -10f;
     private float _fallSpeedBeforeLand;
     private bool _jumpHeldOnLaunch;
@@ -233,6 +234,7 @@ public class PlayerController : MonoBehaviour
             {
                 JuiceManager.SpawnDustPuff(transform.position);
                 AudioManager.PlayLand();
+                _animator?.NotifyLand(_fallSpeedBeforeLand);
             }
             if (_fallSpeedBeforeLand < -10.5f)
             {
@@ -352,6 +354,7 @@ public class PlayerController : MonoBehaviour
         _rb.linearVelocity = new Vector2(_rb.linearVelocity.x, 0);
         _rb.AddForce(dir * force, ForceMode2D.Impulse);
         _input.ConsumeJump();
+        _animator?.NotifyJump();
         JuiceManager.SpawnDustPuff(transform.position);
     }
 
@@ -419,7 +422,13 @@ public class PlayerController : MonoBehaviour
     {
         if (_input == null) return;
         if (!_input.dashPressed) return;
-        if (Time.time >= _hurtUntil && dashCooldownTimer <= 0 && airDashesLeft > 0 && !isDashing && _stamina.TryDash()) StartDash();
+        var combat = GetComponent<PlayerCombat>();
+        bool canCancelAttack = combat == null || !combat.IsAttacking || combat.CanDashCancel;
+        if (canCancelAttack && Time.time >= _hurtUntil && dashCooldownTimer <= 0 && airDashesLeft > 0 && !isDashing && _stamina.TryDash())
+        {
+            if (combat != null && combat.IsAttacking) combat.CancelAttack();
+            StartDash();
+        }
         _input.ConsumeDash();
     }
 
@@ -434,6 +443,8 @@ public class PlayerController : MonoBehaviour
         _dashDir.Normalize();
         _dashRemaining = _mode.GetDashDistance();
         dashSpeed = _dashRemaining / Mathf.Max(0.05f, dashDuration);
+        _animator?.NotifyDash(_dashDir);
+        if (isGrounded) JuiceManager.SpawnDustPuff(transform.position);
 
         if (_dashDir.y == 0)
             _rb.gravityScale = dashGravityScale;
@@ -531,10 +542,10 @@ public class PlayerController : MonoBehaviour
                 // Variable jump height: releasing jump early gives a responsive short hop
                 gravMult = 1.75f;
             }
-            else if (Mathf.Abs(vy) < 1.8f)
+            else if (Mathf.Abs(vy) < 1.85f)
             {
-                // Subtle apex hang-time for precise platforming landings
-                gravMult = 0.80f;
+                // Crisp apex hang-time for fluid Celeste / Hollow Knight air control
+                gravMult = 0.65f;
             }
             else if (vy < -0.5f)
             {
@@ -570,8 +581,16 @@ public class PlayerController : MonoBehaviour
         float accel = isGrounded ? acceleration : airDecel;
         float decel = isGrounded ? groundDecel : airDecel;
 
+        if (_skidDustTimer > 0f) _skidDustTimer -= Time.fixedDeltaTime;
         if (_moveInput.x != 0)
         {
+            // Sharp turn-around skid dust when reversing sprint/run momentum on ground
+            if (isGrounded && _skidDustTimer <= 0f && Mathf.Abs(_rb.linearVelocity.x) > 4.6f && _moveInput.x * _rb.linearVelocity.x < -0.2f)
+            {
+                _skidDustTimer = 0.22f;
+                JuiceManager.SpawnDustPuff(transform.position);
+                _animator?.TriggerSquash(1.16f, 0.86f);
+            }
             _rb.linearVelocity = new Vector2(
                 Mathf.MoveTowards(_rb.linearVelocity.x, targetSpeed, accel * Time.fixedDeltaTime),
                 _rb.linearVelocity.y

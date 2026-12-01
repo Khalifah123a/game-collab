@@ -23,6 +23,10 @@ public class PlayerAnimator : MonoBehaviour
     private string _cutsceneState = "Idle";
     private float _cutsceneFacing = 1f;
 
+    // Elastic Squash & Stretch + Velocity Run Tilt (Celeste / Hollow Knight game feel)
+    private Vector2 _visualScale = Vector2.one;
+    private float _visualTilt = 0f;
+
     private static readonly Dictionary<string, Sprite[]> StateSprites = new Dictionary<string, Sprite[]>();
     private static bool spritesLoaded;
 
@@ -73,13 +77,30 @@ public class PlayerAnimator : MonoBehaviour
         return list.ToArray();
     }
 
-    public void NotifyDoubleJump() { doubleUntil = Time.time + 0.25f; }
-    public void NotifyHurt() { hurtUntil = Time.time + 0.15f; }
+    public void TriggerSquash(float scaleX, float scaleY)
+    {
+        _visualScale = new Vector2(Mathf.Clamp(scaleX, 0.65f, 1.45f), Mathf.Clamp(scaleY, 0.65f, 1.45f));
+    }
+
+    public void NotifyJump() { TriggerSquash(0.76f, 1.26f); }
+    public void NotifyDoubleJump() { doubleUntil = Time.time + 0.25f; TriggerSquash(0.74f, 1.28f); }
+    public void NotifyLand(float fallSpeed)
+    {
+        float intensity = Mathf.Clamp01(Mathf.Abs(fallSpeed) / 14f);
+        TriggerSquash(Mathf.Lerp(1.14f, 1.34f, intensity), Mathf.Lerp(0.88f, 0.70f, intensity));
+    }
+    public void NotifyDash(Vector2 dashDir)
+    {
+        if (Mathf.Abs(dashDir.y) > Mathf.Abs(dashDir.x)) TriggerSquash(0.74f, 1.32f);
+        else TriggerSquash(1.34f, 0.74f);
+    }
+    public void NotifyHurt() { hurtUntil = Time.time + 0.15f; TriggerSquash(1.26f, 0.76f); }
     public void NotifyDeath() { dead = true; }
 
     public void NotifyAttack()
     {
         stateStartTime = Time.time;
+        TriggerSquash(1.14f, 0.90f);
         bool hasMoveInput = InputManager.Instance != null && Mathf.Abs(InputManager.Instance.moveInput.x) > 0.1f;
         _lockedAttackState = (player != null && !player.isGrounded)
             ? "AttackAir"
@@ -205,8 +226,29 @@ public class PlayerAnimator : MonoBehaviour
         if (frames[index] != null)
         {
             spriteRenderer.sprite = frames[index];
-            spriteRenderer.transform.localScale = Vector3.one;
-            spriteRenderer.transform.localRotation = Quaternion.identity;
+            if (_cutsceneOverrideActive || dead)
+            {
+                spriteRenderer.transform.localScale = Vector3.one;
+                spriteRenderer.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                float dt = Time.timeScale > 0f ? Time.deltaTime : Time.unscaledDeltaTime;
+                _visualScale = Vector2.Lerp(_visualScale, Vector2.one, 14f * dt);
+
+                // Subtle velocity tilt (lean forward into run/sprint, lean slightly in air drift)
+                float vx = body != null ? body.linearVelocity.x : 0f;
+                float targetTilt = 0f;
+                if (player != null && !player.isDashing && Mathf.Abs(vx) > 0.6f)
+                {
+                    float maxLean = player.isSprinting ? 7.0f : 4.2f;
+                    targetTilt = -Mathf.Clamp(vx / 8.5f, -1f, 1f) * maxLean;
+                }
+                _visualTilt = Mathf.Lerp(_visualTilt, targetTilt, 12f * dt);
+
+                spriteRenderer.transform.localScale = new Vector3(_visualScale.x, _visualScale.y, 1f);
+                spriteRenderer.transform.localRotation = Quaternion.Euler(0f, 0f, _visualTilt);
+            }
         }
     }
 }

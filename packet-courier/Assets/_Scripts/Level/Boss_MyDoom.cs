@@ -645,12 +645,16 @@ public class Boss_MyDoom : MonoBehaviour, IBossController
         if (_renderer != null)
         {
             _renderer.color = Color.red;
+            HitFlashHelper.TriggerWhiteFlash(this, _renderer, 0.065f);
         }
 
         JuiceManager.Shake(0.35f);
 
         if (hitPoints <= maxHitPoints / 2 && !_hasTransitioned)
         {
+            JuiceManager.SlowMo(0.28f, 0.32f);
+            JuiceManager.ZoomPunch(-0.50f);
+            JuiceManager.SpawnHitRing(transform.position, new Color(1f, 0.2f, 0.3f, 0.95f), 0.5f, 4.4f, 0.35f);
             StartCoroutine(PhaseTransitionRoutine());
             return;
         }

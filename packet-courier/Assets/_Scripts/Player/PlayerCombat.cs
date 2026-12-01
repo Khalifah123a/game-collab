@@ -9,6 +9,7 @@ public class PlayerCombat : MonoBehaviour
     public float reach = 1.35f;
     public int damage = 1;
     public bool IsAttacking { get; private set; }
+    public bool CanDashCancel => IsAttacking && elapsed >= windup + activeTime * 0.55f;
     public bool IsParrying => Time.time < _parryUntil;
     public float ParryActiveRemaining => Mathf.Max(0f, _parryUntil - Time.time);
     public float ShootCooldownRemaining => Mathf.Max(0f, _shootCooldownTimer - Time.time);
@@ -23,14 +24,17 @@ public class PlayerCombat : MonoBehaviour
     private SpriteRenderer _slashSpriteRenderer;
     private Transform _slashTransform;
 
-    // Combat feel: input buffering, 3-hit alternating combo rhythm, and aerial down-pogo
+    // Combat feel: input buffering, 3-hit alternating combo rhythm, kill streak chain, and aerial down-pogo
     private float _attackBufferTimer;
     private int _comboStep;
     private float _comboResetTimer;
+    private int _killStreak;
+    private float _killStreakTimer;
     private bool _isDownSlash;
     private bool _pogoAppliedThisSwing;
     private const float AttackBufferWindow = 0.14f;
     private const float ComboWindow = 0.68f;
+    private const float KillStreakWindow = 4.5f;
 
     private float _parryUntil;
     private float _shootCooldownTimer;
@@ -116,7 +120,7 @@ public class PlayerCombat : MonoBehaviour
             }
         }
         player.GetComponent<PlayerAnimator>()?.NotifyAttack();
-        AudioManager.PlayAttack();
+        AudioManager.PlayAttackCombo(_comboStep);
         return true;
     }
 
@@ -187,13 +191,14 @@ public class PlayerCombat : MonoBehaviour
         health.ttlCurrent = Mathf.Min(health.ttlMax, health.ttlCurrent + 12f);
         player.GetComponent<PlayerStamina>()?.AddStamina(25f);
 
-        // Spawn visual shockwave burst + crisp floating feedback
+        // Spawn visual shockwave burst + crisp floating feedback + micro zoom punch
         SpawnParryCounterBurst(center);
         JuiceManager.SpawnHitRing(center, new Color(0.25f, 1f, 0.92f, 0.95f), 0.45f, 3.4f, 0.26f);
         JuiceManager.SpawnDamageNumber(center + Vector2.up * 0.4f, "PARRY!", new Color(0.3f, 1f, 0.92f, 1f), 1.35f);
         AudioManager.PlayParry();
         JuiceManager.Hitstop(0.065f);
         JuiceManager.Shake(0.45f);
+        JuiceManager.ZoomPunch(-0.36f);
     }
 
     private static void SpawnParryCounterBurst(Vector2 pos)
@@ -217,6 +222,11 @@ public class PlayerCombat : MonoBehaviour
             _comboResetTimer = Mathf.Max(0f, _comboResetTimer - Time.deltaTime);
         if (_attackBufferTimer > 0f)
             _attackBufferTimer = Mathf.Max(0f, _attackBufferTimer - Time.deltaTime);
+        if (_killStreakTimer > 0f)
+        {
+            _killStreakTimer -= Time.deltaTime;
+            if (_killStreakTimer <= 0f) _killStreak = 0;
+        }
 
         var input = InputManager.Instance;
         if (input && input.attackPressed)
@@ -312,14 +322,29 @@ public class PlayerCombat : MonoBehaviour
                         JuiceManager.Hitstop(0.075f);
                         JuiceManager.Shake(0.28f);
                         JuiceManager.PunchCamera(new Vector2(facing, _isDownSlash ? -0.35f : 0.18f), 0.20f);
+                        JuiceManager.ZoomPunch(-0.28f);
                         JuiceManager.SpawnHitRing(hitPos, new Color(1f, 0.42f, 0.32f, 0.95f), 0.35f, 2.2f, 0.22f);
+                        JuiceManager.SpawnDirectionalDebris(hitPos, _isDownSlash ? facing : facing, new Color(1f, 0.38f, 0.28f, 1f), 7);
                         JuiceManager.SpawnDamageNumber(hitPos, $"-{dealt}", new Color(1f, 0.85f, 0.25f, 1f), 1.25f);
+
+                        // Rapid Kill Streak Chain reward & feedback
+                        _killStreak++;
+                        _killStreakTimer = KillStreakWindow;
+                        if (_killStreak >= 2)
+                        {
+                            string streakLabel = _killStreak >= 4 ? $"{_killStreak}x OVERDRIVE!" : $"{_killStreak}x CHAIN!";
+                            Color streakCol = _killStreak >= 4 ? new Color(1f, 0.82f, 0.22f, 1f) : new Color(0.28f, 0.98f, 1f, 1f);
+                            JuiceManager.SpawnDamageNumber(transform.position + Vector3.up * 0.7f, streakLabel, streakCol, 1.18f);
+                            health?.Heal(4f);
+                            player?.GetComponent<PlayerStamina>()?.AddStamina(15f);
+                        }
                     }
                     else if (isFinisher)
                     {
                         JuiceManager.Hitstop(0.056f);
                         JuiceManager.Shake(0.19f);
                         JuiceManager.PunchCamera(new Vector2(facing, 0.12f), 0.14f);
+                        JuiceManager.ZoomPunch(-0.18f);
                         JuiceManager.SpawnHitRing(hitPos, new Color(1f, 0.9f, 0.35f, 0.9f), 0.30f, 1.85f, 0.18f);
                         JuiceManager.SpawnDamageNumber(hitPos, $"-{dealt}!", new Color(1f, 0.92f, 0.35f, 1f), 1.15f);
                     }
@@ -353,7 +378,7 @@ public class PlayerCombat : MonoBehaviour
 
                     Color sparkCol = isFinisher ? new Color(1f, 0.92f, 0.45f, 1f) : new Color(0.75f, 0.96f, 1f, 1f);
                     JuiceManager.SpawnImpactSparks(hitPos, sparkCol, _isDownSlash ? 0f : facing);
-                    AudioManager.PlayHitImpact();
+                    AudioManager.PlayHitImpactCombo(_comboStep, !wasDead && isDeadNow);
                 }
                 catch (System.Exception ex)
                 {

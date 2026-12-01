@@ -19,6 +19,8 @@ public class CameraFollow : MonoBehaviour
     private Vector3 _basePosition;
     private bool _basePosInitialized;
     private float lookAhead, lookVelocity;
+    private float _verticalLookAhead, _verticalLookVel;
+    private float _downHoldTimer;
 
     private bool _arenaLocked;
     private float _arenaMinX;
@@ -68,11 +70,16 @@ public class CameraFollow : MonoBehaviour
 
         if (hitstopping)
         {
-            // Keep crisp micro-vibration alive during hitstop freeze-frames without drifting base camera position
+            // Keep crisp micro-vibration & zoom punch alive during hitstop freeze-frames without drifting base camera position
             if (_basePosInitialized)
             {
                 Vector3 hitShake = JuiceManager.Instance.CurrentShakeOffset;
                 transform.position = _basePosition + hitShake;
+            }
+            if (cam != null)
+            {
+                float targetHitOrtho = (_arenaLocked ? _arenaOrthoSize : orthoSize) + JuiceManager.Instance.CurrentZoomOffset;
+                cam.orthographicSize = Mathf.Clamp(targetHitOrtho, minZoom * 0.85f, maxZoom * 1.5f);
             }
             return;
         }
@@ -106,7 +113,9 @@ public class CameraFollow : MonoBehaviour
                 desiredOrtho *= (standardAspect / cam.aspect);
                 desiredOrtho = Mathf.Clamp(desiredOrtho, minZoom, maxZoom * 1.5f);
             }
-            cam.orthographicSize = Mathf.Lerp(cam.orthographicSize, desiredOrtho, smoothSpeed * Time.deltaTime);
+            float zoomPunch = JuiceManager.Instance != null ? JuiceManager.Instance.CurrentZoomOffset : 0f;
+            float baseOrtho = Mathf.Lerp(cam.orthographicSize - zoomPunch, desiredOrtho, smoothSpeed * Time.deltaTime);
+            cam.orthographicSize = Mathf.Clamp(baseOrtho + zoomPunch, minZoom * 0.85f, maxZoom * 1.5f);
         }
 
         Vector3 desiredPos;
@@ -133,7 +142,24 @@ public class CameraFollow : MonoBehaviour
         else
         {
             lookAhead = Mathf.SmoothDamp(lookAhead, offset.x * (player ? player.FacingDir : 1), ref lookVelocity, 0.25f);
-            desiredPos = target.position + new Vector3(lookAhead, offset.y, offset.z);
+
+            // Vertical look-ahead: peek down smoothly when fast-falling or holding Down on a ledge
+            float desiredVertLook = 0f;
+            if (player != null)
+            {
+                var prb = player.GetComponent<Rigidbody2D>();
+                bool fastFalling = !player.isGrounded && prb != null && prb.linearVelocity.y < -8.5f;
+                bool holdingDownIdle = player.isGrounded && (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow))
+                    && prb != null && Mathf.Abs(prb.linearVelocity.x) < 0.35f;
+                if (holdingDownIdle) _downHoldTimer += Time.deltaTime;
+                else _downHoldTimer = 0f;
+
+                if (fastFalling) desiredVertLook = -0.95f;
+                else if (_downHoldTimer >= 0.32f) desiredVertLook = -1.15f;
+            }
+            _verticalLookAhead = Mathf.SmoothDamp(_verticalLookAhead, desiredVertLook, ref _verticalLookVel, 0.22f);
+
+            desiredPos = target.position + new Vector3(lookAhead, offset.y + _verticalLookAhead, offset.z);
         }
 
         _basePosition = Vector3.SmoothDamp(_basePosition, desiredPos, ref followVelocity, 0.12f);

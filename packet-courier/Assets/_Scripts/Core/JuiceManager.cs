@@ -23,17 +23,23 @@ public class JuiceManager : MonoBehaviour
 
     private float _trauma;
     private Vector3 _punchOffset;
+    private float _zoomOffset;
     private Coroutine _hitstopCoroutine;
+    private Coroutine _slowMoCoroutine;
     private float _timeScaleBeforeHitstop = 1f;
     private bool _isHitstopping = false;
+    private bool _isSlowMo = false;
     private float _hitstopEndTime = 0f;
+    private float _slowMoEndTime = 0f;
     private float _perlinSeedX;
     private float _perlinSeedY;
 
-    [Header("Damage Glitch Screen Feedback")]
+    [Header("Damage Glitch & Low-TTL Screen Feedback")]
     private Canvas _glitchCanvas;
     private UnityEngine.UI.Image _glitchImage;
+    private UnityEngine.UI.Image _lowTtlVignette;
     private Coroutine _glitchCoroutine;
+    private float _lowTtlIntensity;
 
     // Fast static object pool for zero GC allocation in particle bursts
     private static readonly Queue<SparkMover> _sparkPool = new Queue<SparkMover>();
@@ -43,6 +49,7 @@ public class JuiceManager : MonoBehaviour
     public float CurrentTrauma => _trauma;
     public bool IsHitstopping => _isHitstopping;
     public Vector3 CurrentPunchOffset => EnableScreenShake ? _punchOffset : Vector3.zero;
+    public float CurrentZoomOffset => EnableScreenShake ? _zoomOffset : 0f;
 
     public Vector3 CurrentShakeOffset
     {
@@ -101,12 +108,45 @@ public class JuiceManager : MonoBehaviour
             _punchOffset = Vector3.zero;
         }
 
-        // Safety watchdog: Automatically restore Time.timeScale when hitstop duration expires
+        if (Mathf.Abs(_zoomOffset) > 0.0005f)
+        {
+            _zoomOffset = Mathf.Lerp(_zoomOffset, 0f, 11f * Time.unscaledDeltaTime);
+        }
+        else
+        {
+            _zoomOffset = 0f;
+        }
+
+        // Low-TTL critical crimson screen-edge heartbeat pulse
+        if (_lowTtlVignette != null)
+        {
+            if (_lowTtlIntensity > 0.01f)
+            {
+                float beat = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * Mathf.Lerp(5.5f, 11f, _lowTtlIntensity));
+                float a = _lowTtlIntensity * (0.14f + 0.16f * beat);
+                _lowTtlVignette.color = new Color(0.95f, 0.08f, 0.16f, a);
+            }
+            else if (_lowTtlVignette.color.a > 0.001f)
+            {
+                Color c = _lowTtlVignette.color;
+                c.a = Mathf.MoveTowards(c.a, 0f, 1.5f * Time.unscaledDeltaTime);
+                _lowTtlVignette.color = c;
+            }
+        }
+
+        // Safety watchdog: Automatically restore Time.timeScale when hitstop/slowmo duration expires
         if (_isHitstopping)
         {
             if (Time.unscaledTime >= _hitstopEndTime)
             {
                 EndHitstop();
+            }
+        }
+        else if (_isSlowMo)
+        {
+            if (Time.unscaledTime >= _slowMoEndTime)
+            {
+                EndSlowMo();
             }
         }
         else
@@ -122,7 +162,7 @@ public class JuiceManager : MonoBehaviour
     }
 
     // -------------------------------------------------------------------------
-    // 1. Camera Shake (Trauma Model) & Directional Impact Punch
+    // 1. Camera Shake (Trauma Model), Directional Impact Punch & Zoom Punch
     // -------------------------------------------------------------------------
     public static void Shake(float amount)
     {
@@ -141,6 +181,78 @@ public class JuiceManager : MonoBehaviour
         {
             Vector2 n = direction.normalized * Mathf.Clamp(strength, 0f, 0.35f);
             jm._punchOffset = new Vector3(n.x, n.y, 0f);
+        }
+    }
+
+    public static void ZoomPunch(float deltaOrtho = -0.26f)
+    {
+        if (!EnableScreenShake) return;
+        var jm = Ensure();
+        if (jm != null)
+        {
+            jm._zoomOffset = Mathf.Clamp(jm._zoomOffset + deltaOrtho, -0.85f, 0.5f);
+        }
+    }
+
+    public static void SlowMo(float timeScale = 0.28f, float unscaledDuration = 0.32f)
+    {
+        var jm = Ensure();
+        if (jm != null)
+        {
+            jm.DoSlowMo(Mathf.Clamp(timeScale, 0.12f, 0.9f), Mathf.Clamp(unscaledDuration, 0.05f, 0.8f));
+        }
+    }
+
+    public void DoSlowMo(float scale, float unscaledDuration)
+    {
+        var gm = GameManager.Instance;
+        if (gm != null && (gm.state == GameManager.GameState.GameOver || gm.state == GameManager.GameState.Paused)) return;
+        if (PauseMenuUI.IsPaused) return;
+
+        if (!_isHitstopping)
+        {
+            Time.timeScale = scale;
+        }
+        _isSlowMo = true;
+        _slowMoEndTime = Time.unscaledTime + unscaledDuration;
+        if (_slowMoCoroutine != null) StopCoroutine(_slowMoCoroutine);
+        _slowMoCoroutine = StartCoroutine(SlowMoRoutine(unscaledDuration));
+    }
+
+    private IEnumerator SlowMoRoutine(float unscaledDuration)
+    {
+        yield return new WaitForSecondsRealtime(unscaledDuration);
+        EndSlowMo();
+    }
+
+    public void EndSlowMo()
+    {
+        if (!_isSlowMo) return;
+        _isSlowMo = false;
+        if (_slowMoCoroutine != null)
+        {
+            StopCoroutine(_slowMoCoroutine);
+            _slowMoCoroutine = null;
+        }
+        var gm = GameManager.Instance;
+        bool isPausedOrOver = (gm != null && (gm.state == GameManager.GameState.GameOver || gm.state == GameManager.GameState.Paused)) || PauseMenuUI.IsPaused;
+        if (!isPausedOrOver && !_isHitstopping)
+        {
+            Time.timeScale = 1f;
+        }
+    }
+
+    public static void UpdateLowTTLHeartbeat(float ttlNormalized)
+    {
+        var jm = Instance;
+        if (jm == null) return;
+        if (ttlNormalized < 0.25f && ttlNormalized > 0f)
+        {
+            jm._lowTtlIntensity = Mathf.Clamp01((0.25f - ttlNormalized) / 0.25f);
+        }
+        else
+        {
+            jm._lowTtlIntensity = 0f;
         }
     }
 
@@ -206,16 +318,45 @@ public class JuiceManager : MonoBehaviour
     private void OnDisable()
     {
         EndHitstop();
+        EndSlowMo();
     }
 
     private void OnDestroy()
     {
         EndHitstop();
+        EndSlowMo();
     }
 
     // -------------------------------------------------------------------------
-    // 3. Screen Glitch Damage Feedback
+    // 3. Screen Glitch Damage Feedback & Low-TTL Edge Pulse
     // -------------------------------------------------------------------------
+    private static Sprite _edgeVignetteSprite;
+    private static Sprite GetEdgeVignetteSprite()
+    {
+        if (_edgeVignetteSprite != null) return _edgeVignetteSprite;
+        const int sz = 64;
+        var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp
+        };
+        float half = (sz - 1) * 0.5f;
+        for (int y = 0; y < sz; y++)
+        {
+            for (int x = 0; x < sz; x++)
+            {
+                float nx = (x - half) / half;
+                float ny = (y - half) / half;
+                float dist = Mathf.Sqrt(nx * nx + ny * ny);
+                float a = Mathf.Clamp01((dist - 0.58f) / 0.72f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a * a));
+            }
+        }
+        tex.Apply();
+        _edgeVignetteSprite = Sprite.Create(tex, new Rect(0, 0, sz, sz), new Vector2(0.5f, 0.5f), 64f);
+        return _edgeVignetteSprite;
+    }
+
     private void EnsureGlitchCanvasCreated()
     {
         if (_glitchCanvas != null) return;
@@ -229,6 +370,18 @@ public class JuiceManager : MonoBehaviour
         var scaler = canvasGO.AddComponent<UnityEngine.UI.CanvasScaler>();
         scaler.uiScaleMode = UnityEngine.UI.CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = new Vector2(1920, 1080);
+
+        var lowGo = new GameObject("LowTTLVignette");
+        lowGo.transform.SetParent(canvasGO.transform, false);
+        _lowTtlVignette = lowGo.AddComponent<UnityEngine.UI.Image>();
+        _lowTtlVignette.sprite = GetEdgeVignetteSprite();
+        _lowTtlVignette.color = new Color(0.95f, 0.08f, 0.16f, 0f);
+        _lowTtlVignette.raycastTarget = false;
+        var lowRt = _lowTtlVignette.rectTransform;
+        lowRt.anchorMin = Vector2.zero;
+        lowRt.anchorMax = Vector2.one;
+        lowRt.offsetMin = Vector2.zero;
+        lowRt.offsetMax = Vector2.zero;
 
         var imgGO = new GameObject("GlitchVignette");
         imgGO.transform.SetParent(canvasGO.transform, false);
@@ -438,6 +591,26 @@ public class JuiceManager : MonoBehaviour
     }
 
     /// <summary>
+    /// Launches directional glowing pixel debris chunks along the blade strike vector with gravity arc.
+    /// </summary>
+    public static void SpawnDirectionalDebris(Vector3 pos, float dirX, Color? color = null, int count = 7)
+    {
+        Color c = color ?? new Color(1f, 0.36f, 0.28f, 1f);
+        float dir = Mathf.Abs(dirX) > 0.05f ? Mathf.Sign(dirX) : 1f;
+        int clamped = Mathf.Clamp(count, 3, 12);
+        for (int i = 0; i < clamped; i++)
+        {
+            var mover = GetPooledSpark();
+            mover.transform.position = pos + new Vector3(Random.Range(-0.18f, 0.18f), Random.Range(-0.15f, 0.25f), 0f);
+            mover.SetColor(i == 0 ? Color.white : Color.Lerp(c, new Color(1f, 0.85f, 0.35f, 1f), Random.value * 0.35f));
+            float sz = Random.Range(0.22f, 0.42f);
+            Vector3 baseScale = new Vector3(sz, sz * Random.Range(0.75f, 1.25f), 1f);
+            Vector2 vel = new Vector2(dir * Random.Range(4.8f, 11.5f), Random.Range(2.4f, 6.8f));
+            mover.Activate(vel, Random.Range(0.28f, 0.46f), digitalFlicker: true, alignToVelocity: false, initScale: baseScale, gravity: 18f);
+        }
+    }
+
+    /// <summary>
     /// Expanding neon impact ring at melee strike / kill / parry impact points.
     /// </summary>
     public static void SpawnHitRing(Vector3 pos, Color? color = null, float startScale = 0.28f, float endScale = 1.65f, float duration = 0.18f)
@@ -541,6 +714,7 @@ public class SparkMover : MonoBehaviour
     private Vector3 _initScale = Vector3.one;
     private bool _digitalFlicker;
     private bool _alignToVelocity;
+    private float _gravity;
 
     private void Awake()
     {
@@ -555,13 +729,14 @@ public class SparkMover : MonoBehaviour
         if (_sr != null) _sr.color = c;
     }
 
-    public void Activate(Vector2 initVelocity, float lifeDuration, bool digitalFlicker = false, bool alignToVelocity = false, Vector3? initScale = null)
+    public void Activate(Vector2 initVelocity, float lifeDuration, bool digitalFlicker = false, bool alignToVelocity = false, Vector3? initScale = null, float gravity = 0f)
     {
         velocity = initVelocity;
         duration = Mathf.Max(0.04f, lifeDuration);
         _timer = 0f;
         _digitalFlicker = digitalFlicker;
         _alignToVelocity = alignToVelocity;
+        _gravity = gravity;
         _initScale = initScale ?? transform.localScale;
         transform.localScale = _initScale;
         if (_alignToVelocity && velocity.sqrMagnitude > 0.01f)
@@ -580,8 +755,14 @@ public class SparkMover : MonoBehaviour
     private void Update()
     {
         _timer += Time.unscaledDeltaTime;
+        if (_gravity > 0f)
+        {
+            velocity.y -= _gravity * Time.unscaledDeltaTime;
+        }
         transform.position += (Vector3)(velocity * Time.unscaledDeltaTime);
-        velocity *= Mathf.Max(0f, 1f - 5.5f * Time.unscaledDeltaTime);
+        float drag = _gravity > 0f ? 2.2f : 5.5f;
+        velocity.x *= Mathf.Max(0f, 1f - drag * Time.unscaledDeltaTime);
+        if (_gravity <= 0f) velocity.y *= Mathf.Max(0f, 1f - drag * Time.unscaledDeltaTime);
 
         float t = Mathf.Clamp01(_timer / duration);
         transform.localScale = Vector3.Lerp(_initScale, _initScale * 0.25f, t);

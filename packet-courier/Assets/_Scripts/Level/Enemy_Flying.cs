@@ -41,6 +41,7 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
     private Color baseColor;
     private float _flashTimer;
     private float _contactDamageTimer;
+    private int _maxHitPoints;
 
     private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
     {
@@ -404,9 +405,15 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
     public void TakeHit(int damage)
     {
         if (damage <= 0 || IsDead) return;
+        if (_maxHitPoints < hitPoints) _maxHitPoints = hitPoints;
         hitPoints = Mathf.Max(0, hitPoints - damage);
         _flashTimer = 0.09f;
-        if (sprite) sprite.color = Color.white;
+        if (sprite)
+        {
+            sprite.color = Color.white;
+            HitFlashHelper.TriggerWhiteFlash(this, sprite, 0.065f);
+        }
+        EnemyMiniHealthBar.ShowOrUpdate(transform, hitPoints, Mathf.Max(1, _maxHitPoints), 0.92f);
 
         float knockbackDir = 1f;
         if (player != null) knockbackDir = Mathf.Sign(transform.position.x - player.transform.position.x);

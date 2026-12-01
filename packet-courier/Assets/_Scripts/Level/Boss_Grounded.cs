@@ -1221,7 +1221,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         _hitPoints = Mathf.Max(0, _hitPoints - damage);
         _flashTimer = 0.095f;
-        if (bodyRenderer != null) bodyRenderer.color = Color.white;
+        if (bodyRenderer != null)
+        {
+            bodyRenderer.color = Color.white;
+            HitFlashHelper.TriggerWhiteFlash(this, bodyRenderer, 0.065f);
+        }
         _squashScale = new Vector2(1.18f, 0.86f);
         if (_state == BossState.Stalk || _state == BossState.Stunned || _state == BossState.Exhausted)
         {
@@ -1283,9 +1287,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         TriggerAnim("PhaseShift");
         _squashScale = new Vector2(1.38f, 0.72f);
 
-        JuiceManager.Hitstop(0.075f);
-        JuiceManager.Shake(0.55f);
+        // Phase Shift Cinematics: dramatic slow-motion pulse + zoom-in + twin shockwave rings + phase banner
+        JuiceManager.SlowMo(0.28f, 0.34f);
+        JuiceManager.ZoomPunch(-0.55f);
+        JuiceManager.Shake(0.62f);
         JuiceManager.SpawnDataDissolve(HitTransform.position, 18, _phaseTint);
+        JuiceManager.SpawnHitRing(HitTransform.position, _phaseTint, 0.55f, 4.8f, 0.38f);
+        JuiceManager.SpawnHitRing(HitTransform.position, Color.white, 0.35f, 3.1f, 0.26f);
+        string phaseBanner = _phase >= 3 ? "FINAL FORM // MYDOOM.EXE" : $"PHASE {_phase} // OVERCLOCK";
+        JuiceManager.SpawnDamageNumber(HitTransform.position + Vector3.up * 0.9f, phaseBanner, _phaseTint, 1.38f);
         AudioManager.Play("sfx_powerup", 0.95f, _phase == 2 ? 0.95f : 1.18f);
         AudioManager.Play("sfx_explosion", 0.55f, _phase == 2 ? 0.85f : 1.05f);
 

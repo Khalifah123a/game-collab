@@ -33,6 +33,7 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
     private float _flashTimer;
     private float _contactDamageTimer;
     private float _turnCooldown;
+    private int _maxHitPoints;
     private Vector3 _baseScale = Vector3.one;
     private Vector2 _squash = Vector2.one;
     private SpriteRenderer _slashTelegraph;
@@ -570,10 +571,16 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
     public void TakeHit(int damage)
     {
         if (damage <= 0 || currentState == State.Dead) return;
+        if (_maxHitPoints < hitPoints) _maxHitPoints = hitPoints;
         hitPoints = Mathf.Max(0, hitPoints - damage);
         _flashTimer = 0.085f;
         _squash = new Vector2(1.24f, 0.78f);
-        if (sprite) sprite.color = Color.white;
+        if (sprite)
+        {
+            sprite.color = Color.white;
+            HitFlashHelper.TriggerWhiteFlash(this, sprite, 0.065f);
+        }
+        EnemyMiniHealthBar.ShowOrUpdate(transform, hitPoints, Mathf.Max(1, _maxHitPoints), ResolveHalfHeight() + 0.45f);
 
         float knockbackDir = 1f;
         if (player != null) knockbackDir = Mathf.Sign(transform.position.x - player.transform.position.x);

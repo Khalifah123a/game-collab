@@ -629,14 +629,35 @@ public class AudioManager : MonoBehaviour
         Play("sfx_hurt", 1.0f, Random.Range(0.95f, 1.05f));
     }
 
+    private float _lastCollectChainTime = -10f;
+    private int _collectChainIndex = 0;
+
     public static void PlayHitImpact()
     {
         Play("sfx_hurt", 1.0f, Random.Range(1.10f, 1.25f));
     }
 
+    public static void PlayHitImpactCombo(int comboStep, bool isKill)
+    {
+        float pitch = comboStep == 0 ? 1.04f : (comboStep == 1 ? 1.16f : 1.30f);
+        Play("sfx_hurt", isKill ? 1.0f : 0.92f, pitch + Random.Range(-0.03f, 0.03f));
+        if (isKill)
+        {
+            // Punchy low-end kill thump layered beneath the data-dissolve chime
+            Play("sfx_land", 0.82f, 0.62f);
+        }
+    }
+
     public static void PlayAttack()
     {
         Play("sfx_attack", 0.8f, Random.Range(0.94f, 1.06f));
+    }
+
+    public static void PlayAttackCombo(int comboStep)
+    {
+        float pitch = comboStep == 0 ? 0.94f : (comboStep == 1 ? 1.07f : 1.22f);
+        float vol = comboStep == 2 ? 0.95f : 0.80f;
+        Play("sfx_attack", vol, pitch + Random.Range(-0.025f, 0.025f));
     }
 
     public static void PlayShoot()
@@ -652,6 +673,27 @@ public class AudioManager : MonoBehaviour
     public static void PlayCollect()
     {
         Play("sfx_collect", 0.8f, Random.Range(0.98f, 1.04f));
+    }
+
+    /// <summary>
+    /// Musical rising pitch chain when collecting DataBits rapidly in sequence.
+    /// </summary>
+    public static void PlayCollectChain()
+    {
+        var am = Ensure();
+        if (am == null) return;
+        if (Time.unscaledTime - am._lastCollectChainTime <= 0.72f)
+        {
+            am._collectChainIndex = Mathf.Min(am._collectChainIndex + 1, 7);
+        }
+        else
+        {
+            am._collectChainIndex = 0;
+        }
+        am._lastCollectChainTime = Time.unscaledTime;
+        // Crisp pentatonic-inspired step progression
+        float[] steps = { 1.00f, 1.06f, 1.12f, 1.19f, 1.26f, 1.34f, 1.42f, 1.50f };
+        am.PlayInternal("sfx_collect", 0.85f, steps[am._collectChainIndex]);
     }
 
     public static void PlayItemPickup() => PlayCollect();

@@ -40,6 +40,7 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
     private Rigidbody2D _rb;
     private float _stateTimer;
     private float _desyncCooldown = 3.0f;
+    private int _maxHitPoints;
     private Vector2 _lungeDir;
 
     public bool IsDead => isDead;
@@ -246,7 +247,7 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
             string fallback = currentState == PhantomState.AmbushWindup ? "Attack" : "Walk";
             string targetPlay = customSpriteAnimator.HasValidState(preferred) ? preferred
                 : (customSpriteAnimator.HasValidState(fallback) ? fallback : "Idle");
-            if (!customSpriteAnimator.IsPlayingState(targetPlay))
+            if (!customSpriteAnimator.IsCurrentState(targetPlay))
                 customSpriteAnimator.PlaySmart(preferred, 1, fallback, "Idle", "Walk");
             if (Mathf.Abs(_rb.linearVelocity.x) > 0.05f)
                 customSpriteAnimator.SetFacing(_rb.linearVelocity.x);
@@ -302,7 +303,10 @@ public class Enemy_GlitchPhantom : MonoBehaviour, IEnemyDamageable
             return;
         }
 
+        if (_maxHitPoints < hitPoints) _maxHitPoints = hitPoints;
         hitPoints = Mathf.Max(0, hitPoints - damage);
+        HitFlashHelper.TriggerWhiteFlash(this, _sprite, 0.065f);
+        EnemyMiniHealthBar.ShowOrUpdate(transform, hitPoints, Mathf.Max(1, _maxHitPoints), 0.95f);
         JuiceManager.Hitstop(0.045f);
         JuiceManager.SpawnImpactSparks(transform.position, new Color(0.8f, 0.2f, 1f, 1f));
 

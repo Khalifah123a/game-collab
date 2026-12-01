@@ -57,11 +57,13 @@ public class PlayerHealth : MonoBehaviour
         // Safe Zone, Dialogue, or Quiz Modal holds TTL steady: no drain while reading or interacting.
         if (SafeZone.IsPlayerSafe || DialogUI.IsOpen || SoftwareQuizUI.IsQuizOpen)
         {
+            JuiceManager.UpdateLowTTLHeartbeat(1f);
             OnTTLChanged?.Invoke(ttlCurrent, ttlMax);
             return;
         }
 
         ttlCurrent = Mathf.Max(0, ttlCurrent - drainRate * Time.deltaTime);
+        JuiceManager.UpdateLowTTLHeartbeat(ttlMax > 0f ? ttlCurrent / ttlMax : 1f);
         OnTTLChanged?.Invoke(ttlCurrent, ttlMax);
 
         if (ttlCurrent <= 0)
@@ -117,7 +119,15 @@ public class PlayerHealth : MonoBehaviour
     public void Heal(float amount)
     {
         if (isDead) return;
+        float before = ttlCurrent;
         ttlCurrent = Mathf.Min(ttlMax, ttlCurrent + amount);
+        float gained = ttlCurrent - before;
+        if (gained >= 1f)
+        {
+            JuiceManager.SpawnHitRing(transform.position, new Color(0.25f, 1f, 0.65f, 0.85f), 0.28f, 1.85f, 0.24f);
+            JuiceManager.SpawnDamageNumber(transform.position, $"+{Mathf.RoundToInt(gained)} TTL", new Color(0.32f, 1f, 0.68f, 1f), 1.05f);
+        }
+        JuiceManager.UpdateLowTTLHeartbeat(ttlMax > 0f ? ttlCurrent / ttlMax : 1f);
         OnTTLChanged?.Invoke(ttlCurrent, ttlMax);
     }
 
@@ -140,11 +150,14 @@ public class PlayerHealth : MonoBehaviour
         {
             ttlCurrent = 25f;
             _invulnerableUntil = Time.time + 1.8f;
+            JuiceManager.SpawnHitRing(transform.position, new Color(0.2f, 0.95f, 1f, 0.95f), 0.4f, 3.2f, 0.30f);
+            JuiceManager.SpawnDamageNumber(transform.position, "BUFFER REVIVE!", new Color(0.35f, 0.98f, 1f, 1f), 1.25f);
             OnTTLChanged?.Invoke(ttlCurrent, ttlMax);
             return;
         }
 
         isDead = true;
+        JuiceManager.UpdateLowTTLHeartbeat(1f);
         AudioManager.PlayDeath();
         OnPlayerDied?.Invoke();
         GetComponent<Rigidbody2D>().linearVelocity = Vector2.zero;
