@@ -164,6 +164,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         _biteTelegraph.sortingOrder = 12;
         _biteTelegraph.color = new Color(1f, 0.35f, 0.15f, 0.55f);
         telegraphGo.SetActive(false);
+        DynamicContactShadow.Attach(gameObject, new Vector2(1.0f, 0.22f), 5.5f, 0.42f, 0.25f);
     }
 
     public void SetHome(Vector2 newHome)
@@ -433,7 +434,9 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
             if (returning && Mathf.Abs(body.position.x - home.x) < 1.0f) returning = false;
             if (!safe && visible && Mathf.Abs(body.position.x - home.x) < chaseRadius * 0.85f) returning = false;
             bool pursuing = !returning && (visible || (currentState == State.Chase && lostSight < 0.85f));
+            bool newlyAggroed = pursuing && currentState != State.Chase;
             currentState = pursuing ? State.Chase : State.Patrol;
+            if (newlyAggroed) _squash = new Vector2(0.84f, 1.22f);
 
             if (visible && !returning && Mathf.Abs(delta.x) <= 1.85f && Mathf.Abs(delta.y) < 1.45f)
             {
@@ -441,6 +444,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
                 lockedDirection = delta.x >= 0f ? 1f : -1f;
                 direction = lockedDirection;
                 timer = 0.34f;
+                JuiceManager.SpawnHitSlashCross(eyePos + new Vector2(lockedDirection * 0.2f, 0.1f), 25f, new Color(1f, 0.55f, 0.2f, 1f), 0.90f);
             }
         }
 

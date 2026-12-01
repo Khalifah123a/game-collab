@@ -108,6 +108,7 @@ public class PlayerController : MonoBehaviour
         if (!_stamina) _stamina = gameObject.AddComponent<PlayerStamina>();
         if (GetComponent<OverclockManager>() == null) gameObject.AddComponent<OverclockManager>();
         if (GetComponent<DashGhostTrail>() == null) gameObject.AddComponent<DashGhostTrail>();
+        DynamicContactShadow.Attach(gameObject, new Vector2(0.88f, 0.22f), 6.5f, 0.44f, 0.25f);
 
         _rb.gravityScale = 0;
         _rb.interpolation = RigidbodyInterpolation2D.Interpolate;
@@ -230,15 +231,19 @@ public class PlayerController : MonoBehaviour
 
         if (!_wasGrounded && isGrounded && _rb != null && relVelY <= 0.05f)
         {
-            if (_fallSpeedBeforeLand < -3.0f)
+            if (_fallSpeedBeforeLand < -9.5f)
+            {
+                JuiceManager.SpawnLandPlume(transform.position, 1.12f);
+                JuiceManager.PunchCamera(Vector2.down, 0.11f);
+            }
+            else if (_fallSpeedBeforeLand < -3.0f)
             {
                 JuiceManager.SpawnDustPuff(transform.position);
+            }
+            if (_fallSpeedBeforeLand < -3.0f)
+            {
                 AudioManager.PlayLand();
                 _animator?.NotifyLand(_fallSpeedBeforeLand);
-            }
-            if (_fallSpeedBeforeLand < -10.5f)
-            {
-                JuiceManager.PunchCamera(Vector2.down, 0.10f);
             }
             _fallSpeedBeforeLand = 0f;
             _jumpHeldOnLaunch = false;
@@ -371,6 +376,10 @@ public class PlayerController : MonoBehaviour
         _rb.linearVelocity = Vector2.zero;
         _rb.AddForce(jumpDir, ForceMode2D.Impulse);
         _input.ConsumeJump();
+        _animator?.TriggerSquash(0.74f, 1.28f);
+        Vector3 kickPos = transform.position + new Vector3(wallSide * 0.35f, -0.1f, 0f);
+        JuiceManager.SpawnImpactSparks(kickPos, new Color(0.75f, 0.96f, 1f, 0.9f), -wallSide);
+        JuiceManager.SpawnHitRing(kickPos, new Color(0.55f, 0.95f, 1f, 0.65f), 0.16f, 0.95f, 0.16f);
     }
 
     private void HandleWallInput()
@@ -444,6 +453,11 @@ public class PlayerController : MonoBehaviour
         _dashRemaining = _mode.GetDashDistance();
         dashSpeed = _dashRemaining / Mathf.Max(0.05f, dashDuration);
         _animator?.NotifyDash(_dashDir);
+        Color dashBurstCol = OverclockManager.HasPhaseDash
+            ? new Color(1f, 0.18f, 0.62f, 0.92f)
+            : new Color(0.22f, 0.96f, 1f, 0.90f);
+        JuiceManager.SpawnDashBurst(transform.position, _dashDir, dashBurstCol);
+        JuiceManager.PunchCamera(_dashDir, 0.08f);
         if (isGrounded) JuiceManager.SpawnDustPuff(transform.position);
 
         if (_dashDir.y == 0)

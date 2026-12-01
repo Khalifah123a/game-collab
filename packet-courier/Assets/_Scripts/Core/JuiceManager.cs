@@ -405,6 +405,18 @@ public class JuiceManager : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Brief crisp screen accent flash (e.g. cyan on Parry, warm gold on Boss Phase Shift).
+    /// </summary>
+    public static void TriggerImpactFlash(Color flashColor, float duration = 0.08f)
+    {
+        var jm = Ensure();
+        if (jm != null)
+        {
+            jm.DoDamageGlitch(Mathf.Clamp(duration, 0.04f, 0.22f), flashColor);
+        }
+    }
+
     public void DoDamageGlitch(float duration, Color flashColor)
     {
         EnsureGlitchCanvasCreated();
@@ -631,6 +643,72 @@ public class JuiceManager : MonoBehaviour
     }
 
     /// <summary>
+    /// Razor-sharp Katana-ZERO style X-slash impact glint at blade strike / telegraph / muzzle flash points.
+    /// </summary>
+    public static void SpawnHitSlashCross(Vector3 pos, float angleDeg = 28f, Color? color = null, float scale = 1.0f)
+    {
+        var go = new GameObject("HitSlashCross");
+        go.transform.position = pos;
+        var fx = go.AddComponent<SlashCrossFX>();
+        fx.Initialize(angleDeg, color ?? new Color(0.75f, 0.98f, 1f, 1f), Mathf.Clamp(scale, 0.45f, 2.5f));
+    }
+
+    /// <summary>
+    /// Crisp directional dash burst ring + speed-line streaks on Dash kickoff.
+    /// </summary>
+    public static void SpawnDashBurst(Vector3 pos, Vector2 dashDir, Color? color = null)
+    {
+        Color c = color ?? new Color(0.25f, 0.95f, 1f, 0.9f);
+        Vector2 dir = dashDir.sqrMagnitude > 0.01f ? dashDir.normalized : Vector2.right;
+        SpawnHitRing(pos, new Color(c.r, c.g, c.b, 0.65f), 0.22f, 1.35f, 0.15f);
+
+        for (int i = 0; i < 6; i++)
+        {
+            var mover = GetPooledSpark();
+            Vector2 perp = new Vector2(-dir.y, dir.x) * Random.Range(-0.38f, 0.38f);
+            mover.transform.position = pos + (Vector3)perp;
+            mover.SetColor(i == 0 ? Color.white : c);
+            Vector3 lineScale = new Vector3(Random.Range(0.75f, 1.45f), Random.Range(0.08f, 0.14f), 1f);
+            Vector2 vel = -dir * Random.Range(5.5f, 11.5f) + perp * 1.4f;
+            mover.Activate(vel, Random.Range(0.11f, 0.18f), digitalFlicker: false, alignToVelocity: true, initScale: lineScale);
+        }
+    }
+
+    /// <summary>
+    /// Bilateral ground dust plumes spraying left & right on heavy landings or Boss Jump Slam impacts.
+    /// </summary>
+    public static void SpawnLandPlume(Vector3 pos, float intensity = 1.0f, Color? color = null)
+    {
+        Color dustCol = color ?? new Color(0.78f, 0.88f, 0.95f, 0.62f);
+        int perSide = Mathf.Clamp(Mathf.RoundToInt(3 * intensity), 2, 6);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            for (int i = 0; i < perSide; i++)
+            {
+                var mover = GetPooledSpark();
+                mover.transform.position = pos + new Vector3(side * Random.Range(0.10f, 0.45f), -0.35f, 0f);
+                mover.SetColor(i == 0 ? Color.Lerp(dustCol, Color.white, 0.35f) : dustCol);
+                float sz = Random.Range(0.28f, 0.52f) * Mathf.Clamp(intensity, 0.8f, 1.6f);
+                Vector2 vel = new Vector2(side * Random.Range(3.2f, 7.2f) * intensity, Random.Range(0.8f, 2.6f) * intensity);
+                mover.Activate(vel, Random.Range(0.18f, 0.30f), digitalFlicker: false, alignToVelocity: false, initScale: new Vector3(sz, sz * 0.72f, 1f), gravity: 7.5f);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Rising ambient energy ember / glitch spark for enraged Boss phases.
+    /// </summary>
+    public static void SpawnRisingEmber(Vector3 pos, Color color)
+    {
+        var mover = GetPooledSpark();
+        mover.transform.position = pos + new Vector3(Random.Range(-0.75f, 0.75f), Random.Range(0.1f, 1.5f), 0f);
+        mover.SetColor(Random.value < 0.25f ? Color.white : color);
+        float sz = Random.Range(0.14f, 0.28f);
+        Vector2 vel = new Vector2(Random.Range(-0.85f, 0.85f), Random.Range(1.8f, 3.8f));
+        mover.Activate(vel, Random.Range(0.32f, 0.58f), digitalFlicker: true, alignToVelocity: false, initScale: new Vector3(sz, sz, 1f));
+    }
+
+    /// <summary>
     /// Crisp floating combat text popup (damage numbers, CRIT, PARRY, BREAK).
     /// </summary>
     public static void SpawnDamageNumber(Vector3 pos, string text, Color? color = null, float scale = 1.0f)
@@ -852,5 +930,96 @@ public class DamagePopupFX : MonoBehaviour
             _tm.color = c;
         }
         if (t >= 1f) Destroy(gameObject);
+    }
+}
+
+/// <summary>
+/// Razor-sharp Katana-ZERO style X-slash impact glint (two crossing neon streaks + hot white core).
+/// </summary>
+public class SlashCrossFX : MonoBehaviour
+{
+    private Transform _armA;
+    private Transform _armB;
+    private SpriteRenderer _srA;
+    private SpriteRenderer _srB;
+    private Color _color;
+    private float _scale;
+    private float _timer;
+    private const float Duration = 0.13f;
+
+    private static Sprite _streakSprite;
+    private static Sprite GetStreakSprite()
+    {
+        if (_streakSprite != null) return _streakSprite;
+        const int w = 32;
+        const int h = 8;
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp
+        };
+        float hx = (w - 1) * 0.5f;
+        float hy = (h - 1) * 0.5f;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                float nx = Mathf.Abs(x - hx) / hx;
+                float ny = Mathf.Abs(y - hy) / hy;
+                float diamond = 1f - (nx + ny * 0.9f);
+                float a = Mathf.Clamp01(diamond * 1.35f);
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, a * a));
+            }
+        }
+        tex.Apply();
+        _streakSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 20f);
+        return _streakSprite;
+    }
+
+    public void Initialize(float angleDeg, Color color, float scale)
+    {
+        _color = color;
+        _scale = scale;
+        Sprite spr = GetStreakSprite();
+
+        var aGo = new GameObject("SlashStreakA");
+        aGo.transform.SetParent(transform, false);
+        aGo.transform.localRotation = Quaternion.Euler(0f, 0f, angleDeg);
+        _armA = aGo.transform;
+        _srA = aGo.AddComponent<SpriteRenderer>();
+        _srA.sprite = spr;
+        _srA.color = Color.white;
+        _srA.sortingOrder = 55;
+
+        var bGo = new GameObject("SlashStreakB");
+        bGo.transform.SetParent(transform, false);
+        bGo.transform.localRotation = Quaternion.Euler(0f, 0f, angleDeg + 82f);
+        _armB = bGo.transform;
+        _srB = bGo.AddComponent<SpriteRenderer>();
+        _srB.sprite = spr;
+        _srB.color = color;
+        _srB.sortingOrder = 54;
+
+        ApplyFrame(0f);
+    }
+
+    private void Update()
+    {
+        _timer += Time.unscaledDeltaTime;
+        float t = Mathf.Clamp01(_timer / Duration);
+        ApplyFrame(t);
+        if (t >= 1f) Destroy(gameObject);
+    }
+
+    private void ApplyFrame(float t)
+    {
+        float len = Mathf.Lerp(0.45f, 1.75f, 1f - (1f - t) * (1f - t)) * _scale;
+        float thick = Mathf.Lerp(0.85f, 0.04f, t) * _scale;
+        if (_armA != null) _armA.localScale = new Vector3(len * 1.15f, thick, 1f);
+        if (_armB != null) _armB.localScale = new Vector3(len * 0.72f, thick * 0.85f, 1f);
+
+        float alpha = 1f - t * t;
+        if (_srA != null) _srA.color = Color.Lerp(Color.white, _color, t) * new Color(1f, 1f, 1f, alpha);
+        if (_srB != null) _srB.color = new Color(_color.r, _color.g, _color.b, _color.a * alpha * 0.9f);
     }
 }

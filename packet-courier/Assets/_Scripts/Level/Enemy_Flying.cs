@@ -90,6 +90,7 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         warning.color = Color.yellow;
         marker.GetComponent<MeshRenderer>().sortingOrder = 20;
         marker.SetActive(false);
+        DynamicContactShadow.Attach(gameObject, new Vector2(0.75f, 0.18f), 11.0f, 0.36f, 0.1f);
     }
 
     public void SetHome(Vector2 newHome)
@@ -373,6 +374,7 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         currentState = State.Windup;
         timer = windupTime;
         body.linearVelocity = Vector2.zero;
+        JuiceManager.SpawnHitSlashCross(transform.position + Vector3.up * 0.1f, 45f, new Color(1f, 0.78f, 0.22f, 1f), 0.85f);
     }
 
     private void BeginDive(Vector2 target)

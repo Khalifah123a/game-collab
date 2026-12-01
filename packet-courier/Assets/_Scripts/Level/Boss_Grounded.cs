@@ -102,6 +102,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private float _flashTimer;
     private float _footstepTimer;
     private float _ignoreRefreshTimer;
+    private float _afterimageTimer;
+    private float _emberTimer;
     private bool _isGrounded;
     private bool _wasGrounded;
     private bool _swingHitApplied;
@@ -157,6 +159,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         BuildVisualAndHurtboxHierarchy();
         RefreshColliderIgnores();
+        DynamicContactShadow.Attach(gameObject, new Vector2(1.75f, 0.34f), 9.0f, 0.50f, 0.35f);
     }
 
     private void Start()
@@ -774,6 +777,33 @@ public class Boss_Grounded : MonoBehaviour, IBossController
                 break;
         }
 
+        if (_state == BossState.AttackDash || _state == BossState.SlamFall)
+        {
+            _afterimageTimer -= Time.fixedDeltaTime;
+            if (_afterimageTimer <= 0f && bodyRenderer != null)
+            {
+                _afterimageTimer = 0.045f;
+                Color ghostTint = _phase >= 3
+                    ? new Color(1f, 0.16f, 0.45f, 0.55f)
+                    : new Color(1f, 0.25f, 0.28f, 0.48f);
+                SpriteAfterimageGhost.Spawn(bodyRenderer, ghostTint, 0.20f, -1);
+            }
+        }
+        else
+        {
+            _afterimageTimer = 0f;
+        }
+
+        if (_phase >= 2 && _state != BossState.Dormant && _state != BossState.Dead)
+        {
+            _emberTimer -= Time.fixedDeltaTime;
+            if (_emberTimer <= 0f)
+            {
+                _emberTimer = _phase >= 3 ? 0.11f : 0.22f;
+                JuiceManager.SpawnRisingEmber(transform.position, _phaseTint);
+            }
+        }
+
         ClampInsideArena();
         UpdateVisualsAndAnimator();
     }
@@ -1066,10 +1096,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         JuiceManager.Shake(0.52f);
         JuiceManager.Hitstop(0.045f);
+        JuiceManager.ZoomPunch(-0.22f);
         AudioManager.PlayLand();
         AudioManager.Play("sfx_explosion", 0.65f, 0.9f);
-        JuiceManager.SpawnDustPuff(transform.position + new Vector3(-0.7f, 0.08f, 0f));
-        JuiceManager.SpawnDustPuff(transform.position + new Vector3(0.7f, 0.08f, 0f));
+        JuiceManager.SpawnLandPlume(transform.position + Vector3.up * 0.4f, 1.45f, _phaseTint);
+        JuiceManager.SpawnHitRing(transform.position + Vector3.up * 0.18f, _phaseTint, 0.50f, 3.6f, 0.26f);
 
         // Direct slam impact box
         TryStrikePlayerInBox((Vector2)transform.position + new Vector2(0f, 0.95f), new Vector2(3.6f, 2.0f), slamDamage, _facing, parryable: false);
@@ -1291,6 +1322,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         JuiceManager.SlowMo(0.28f, 0.34f);
         JuiceManager.ZoomPunch(-0.55f);
         JuiceManager.Shake(0.62f);
+        JuiceManager.TriggerImpactFlash(new Color(_phaseTint.r, _phaseTint.g, _phaseTint.b, 0.26f), 0.11f);
         JuiceManager.SpawnDataDissolve(HitTransform.position, 18, _phaseTint);
         JuiceManager.SpawnHitRing(HitTransform.position, _phaseTint, 0.55f, 4.8f, 0.38f);
         JuiceManager.SpawnHitRing(HitTransform.position, Color.white, 0.35f, 3.1f, 0.26f);

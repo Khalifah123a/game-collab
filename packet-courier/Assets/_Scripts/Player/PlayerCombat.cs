@@ -147,8 +147,13 @@ public class PlayerCombat : MonoBehaviour
         int projDamage = 1 + OverclockManager.BlasterLevel + OverclockManager.BonusDamage;
         CyberProjectile.Spawn(spawnPos, dir, projDamage);
         AudioManager.PlayShoot();
+        JuiceManager.SpawnHitRing(spawnPos, new Color(0.3f, 1f, 0.95f, 0.8f), 0.12f, 0.68f, 0.11f);
+        JuiceManager.PunchCamera(new Vector2(-dir, 0f), 0.06f);
 
-        // Flash recoil
+        // Flash recoil + subtle kickback
+        var prb = player.GetComponent<Rigidbody2D>();
+        if (prb != null && player.isGrounded)
+            prb.linearVelocity = new Vector2(prb.linearVelocity.x - dir * 1.4f, prb.linearVelocity.y);
         player.GetComponent<PlayerAnimator>()?.NotifyAttack();
         return true;
     }
@@ -191,10 +196,12 @@ public class PlayerCombat : MonoBehaviour
         health.ttlCurrent = Mathf.Min(health.ttlMax, health.ttlCurrent + 12f);
         player.GetComponent<PlayerStamina>()?.AddStamina(25f);
 
-        // Spawn visual shockwave burst + crisp floating feedback + micro zoom punch
+        // Spawn visual shockwave burst + crisp floating feedback + micro zoom punch + screen accent flash
         SpawnParryCounterBurst(center);
         JuiceManager.SpawnHitRing(center, new Color(0.25f, 1f, 0.92f, 0.95f), 0.45f, 3.4f, 0.26f);
+        JuiceManager.SpawnHitSlashCross(center, 35f, new Color(0.3f, 1f, 0.95f, 1f), 1.45f);
         JuiceManager.SpawnDamageNumber(center + Vector2.up * 0.4f, "PARRY!", new Color(0.3f, 1f, 0.92f, 1f), 1.35f);
+        JuiceManager.TriggerImpactFlash(new Color(0.28f, 0.98f, 1f, 0.24f), 0.085f);
         AudioManager.PlayParry();
         JuiceManager.Hitstop(0.065f);
         JuiceManager.Shake(0.45f);
@@ -377,6 +384,9 @@ public class PlayerCombat : MonoBehaviour
                     }
 
                     Color sparkCol = isFinisher ? new Color(1f, 0.92f, 0.45f, 1f) : new Color(0.75f, 0.96f, 1f, 1f);
+                    float crossAngle = _isDownSlash ? 90f : (_comboStep == 1 ? -32f * facing : 32f * facing);
+                    float crossScale = (!wasDead && isDeadNow) ? 1.45f : (isFinisher ? 1.25f : 0.92f);
+                    JuiceManager.SpawnHitSlashCross(hitPos, crossAngle, sparkCol, crossScale);
                     JuiceManager.SpawnImpactSparks(hitPos, sparkCol, _isDownSlash ? 0f : facing);
                     AudioManager.PlayHitImpactCombo(_comboStep, !wasDead && isDeadNow);
                 }

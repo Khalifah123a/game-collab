@@ -219,3 +219,166 @@ public class EnemyMiniHealthBar : MonoBehaviour
         if (_fillSr != null) _fillSr.color = new Color(1f, 0.22f, 0.32f, 0.98f * alpha);
     }
 }
+
+/// <summary>
+/// Dynamic pixel-crisp contact shadow projected onto the solid floor directly beneath a character, enemy, or boss.
+/// Shrinks and fades smoothly with height above ground to sharpen platforming landing readability.
+/// </summary>
+public class DynamicContactShadow : MonoBehaviour
+{
+    public float maxCastDistance = 6.5f;
+    public Vector2 baseScale = new Vector2(0.88f, 0.22f);
+    public float maxAlpha = 0.44f;
+    public float yOriginOffset = 0.25f;
+
+    private Transform _shadowTf;
+    private SpriteRenderer _shadowSr;
+    private static Sprite _ovalSprite;
+
+    private static Sprite GetOvalSprite()
+    {
+        if (_ovalSprite != null) return _ovalSprite;
+        const int w = 24;
+        const int h = 10;
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+        {
+            filterMode = FilterMode.Point,
+            wrapMode = TextureWrapMode.Clamp
+        };
+        float cx = (w - 1) * 0.5f;
+        float cy = (h - 1) * 0.5f;
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                float nx = (x - cx) / cx;
+                float ny = (y - cy) / cy;
+                float d = nx * nx + ny * ny;
+                float a = d <= 0.65f ? 1f : (d <= 1.0f ? 0.55f : 0f);
+                tex.SetPixel(x, y, new Color(0f, 0f, 0f, a));
+            }
+        }
+        tex.Apply();
+        _ovalSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 20f);
+        return _ovalSprite;
+    }
+
+    public static DynamicContactShadow Attach(GameObject host, Vector2 scale, float maxDist = 6.5f, float maxAlpha = 0.44f, float originY = 0.25f)
+    {
+        if (host == null) return null;
+        var existing = host.GetComponent<DynamicContactShadow>();
+        if (existing != null) return existing;
+        var comp = host.AddComponent<DynamicContactShadow>();
+        comp.baseScale = scale;
+        comp.maxCastDistance = maxDist;
+        comp.maxAlpha = maxAlpha;
+        comp.yOriginOffset = originY;
+        return comp;
+    }
+
+    private void Awake()
+    {
+        var go = new GameObject("ContactShadow");
+        go.transform.SetParent(transform, false);
+        _shadowTf = go.transform;
+        _shadowSr = go.AddComponent<SpriteRenderer>();
+        _shadowSr.sprite = GetOvalSprite();
+        _shadowSr.color = new Color(0f, 0f, 0f, maxAlpha);
+        _shadowSr.sortingOrder = 6;
+    }
+
+    private void LateUpdate()
+    {
+        if (_shadowTf == null || _shadowSr == null) return;
+
+        Vector2 origin = (Vector2)transform.position + Vector2.up * yOriginOffset;
+        float bestDist = float.MaxValue;
+        float surfaceY = 0f;
+        bool found = false;
+
+        foreach (var hit in Physics2D.RaycastAll(origin, Vector2.down, maxCastDistance))
+        {
+            if (hit.collider == null || hit.collider.isTrigger) continue;
+            if (hit.collider.gameObject == gameObject || hit.collider.transform.IsChildOf(transform)) continue;
+            if (hit.collider.GetComponentInParent<PlayerController>() != null) continue;
+            if (hit.collider.GetComponentInParent<IEnemyDamageable>() != null) continue;
+            if (hit.normal.y < 0.5f) continue;
+
+            if (hit.distance < bestDist)
+            {
+                bestDist = hit.distance;
+                surfaceY = hit.point.y;
+                found = true;
+            }
+        }
+
+        if (!found)
+        {
+            _shadowSr.enabled = false;
+            return;
+        }
+
+        _shadowSr.enabled = true;
+        float heightAbove = Mathf.Max(0f, transform.position.y - surfaceY);
+        float t = Mathf.Clamp01(heightAbove / Mathf.Max(1f, maxCastDistance));
+        float scaleMult = Mathf.Lerp(1.0f, 0.38f, t);
+
+        // Counter-scale parent scale/flip so shadow remains flat and aligned with world floor
+        Vector3 ps = transform.lossyScale;
+        float invX = Mathf.Abs(ps.x) > 0.05f ? 1f / Mathf.Abs(ps.x) : 1f;
+        float invY = Mathf.Abs(ps.y) > 0.05f ? 1f / Mathf.Abs(ps.y) : 1f;
+        _shadowTf.localScale = new Vector3(baseScale.x * scaleMult * invX, baseScale.y * scaleMult * invY, 1f);
+        _shadowTf.rotation = Quaternion.identity;
+        _shadowTf.position = new Vector3(transform.position.x, surfaceY + 0.03f, transform.position.z + 0.02f);
+        _shadowSr.color = new Color(0.02f, 0.04f, 0.08f, Mathf.Lerp(maxAlpha, 0.08f, t));
+    }
+}
+
+/// <summary>
+/// Lightweight fading sprite after-image ghost (used by Boss dashes/slams and high-speed strikes).
+/// </summary>
+public class SpriteAfterimageGhost : MonoBehaviour
+{
+    private SpriteRenderer _sr;
+    private Color _startColor;
+    private Vector3 _startScale;
+    private float _duration;
+    private float _timer;
+
+    public static void Spawn(SpriteRenderer source, Color tint, float duration = 0.22f, int sortingOffset = -1)
+    {
+        if (source == null || source.sprite == null) return;
+        var go = new GameObject("AfterimageGhost");
+        go.transform.position = source.transform.position;
+        go.transform.rotation = source.transform.rotation;
+        go.transform.localScale = source.transform.lossyScale;
+
+        var sr = go.AddComponent<SpriteRenderer>();
+        sr.sprite = source.sprite;
+        sr.flipX = source.flipX;
+        sr.flipY = source.flipY;
+        sr.color = tint;
+        sr.sortingLayerID = source.sortingLayerID;
+        sr.sortingOrder = source.sortingOrder + sortingOffset;
+
+        var ghost = go.AddComponent<SpriteAfterimageGhost>();
+        ghost._sr = sr;
+        ghost._startColor = tint;
+        ghost._startScale = go.transform.localScale;
+        ghost._duration = Mathf.Max(0.06f, duration);
+    }
+
+    private void Update()
+    {
+        _timer += Time.deltaTime;
+        float t = Mathf.Clamp01(_timer / _duration);
+        transform.localScale = _startScale * Mathf.Lerp(1.0f, 0.92f, t);
+        if (_sr != null)
+        {
+            Color c = _startColor;
+            c.a = Mathf.Lerp(_startColor.a, 0f, t * t);
+            _sr.color = c;
+        }
+        if (t >= 1f) Destroy(gameObject);
+    }
+}
