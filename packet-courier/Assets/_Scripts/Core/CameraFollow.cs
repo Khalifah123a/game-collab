@@ -28,7 +28,23 @@ public class CameraFollow : MonoBehaviour
     private float _arenaFocusY;
     private float _arenaOrthoSize = 6.2f;
 
+    private bool _cinematicOverride;
+    private Vector3 _cinematicTarget;
+    private float _cinematicOrtho = 4.2f;
+
     public bool IsArenaLocked => _arenaLocked;
+
+    public void SetCinematicFocus(Vector3 worldFocus, float targetOrthoSize)
+    {
+        _cinematicOverride = true;
+        _cinematicTarget = new Vector3(worldFocus.x, worldFocus.y, offset.z);
+        _cinematicOrtho = Mathf.Clamp(targetOrthoSize, minZoom * 0.9f, maxZoom);
+    }
+
+    public void ClearCinematicFocus()
+    {
+        _cinematicOverride = false;
+    }
 
     public void SetArenaBounds(float minX, float maxX, float focusY, float orthoSize = 6.2f)
     {
@@ -78,7 +94,8 @@ public class CameraFollow : MonoBehaviour
             }
             if (cam != null)
             {
-                float targetHitOrtho = (_arenaLocked ? _arenaOrthoSize : orthoSize) + JuiceManager.Instance.CurrentZoomOffset;
+                float activeOrtho = _cinematicOverride ? _cinematicOrtho : (_arenaLocked ? _arenaOrthoSize : orthoSize);
+                float targetHitOrtho = activeOrtho + JuiceManager.Instance.CurrentZoomOffset;
                 cam.orthographicSize = Mathf.Clamp(targetHitOrtho, minZoom * 0.85f, maxZoom * 1.5f);
             }
             return;
@@ -98,10 +115,10 @@ public class CameraFollow : MonoBehaviour
             _basePosInitialized = true;
         }
 
-        float desiredOrtho = _arenaLocked ? _arenaOrthoSize : orthoSize;
+        float desiredOrtho = _cinematicOverride ? _cinematicOrtho : (_arenaLocked ? _arenaOrthoSize : orthoSize);
         if (cam)
         {
-            if (!_arenaLocked && enableZoom && Input.mouseScrollDelta.y != 0f)
+            if (!_arenaLocked && !_cinematicOverride && enableZoom && Input.mouseScrollDelta.y != 0f)
             {
                 orthoSize = Mathf.Clamp(orthoSize - Input.mouseScrollDelta.y * zoomSpeed, minZoom, maxZoom);
                 desiredOrtho = orthoSize;
@@ -114,12 +131,17 @@ public class CameraFollow : MonoBehaviour
                 desiredOrtho = Mathf.Clamp(desiredOrtho, minZoom, maxZoom * 1.5f);
             }
             float zoomPunch = JuiceManager.Instance != null ? JuiceManager.Instance.CurrentZoomOffset : 0f;
-            float baseOrtho = Mathf.Lerp(cam.orthographicSize - zoomPunch, desiredOrtho, smoothSpeed * Time.deltaTime);
+            float zoomLerp = _cinematicOverride ? 5.5f : smoothSpeed;
+            float baseOrtho = Mathf.Lerp(cam.orthographicSize - zoomPunch, desiredOrtho, zoomLerp * Time.unscaledDeltaTime);
             cam.orthographicSize = Mathf.Clamp(baseOrtho + zoomPunch, minZoom * 0.85f, maxZoom * 1.5f);
         }
 
         Vector3 desiredPos;
-        if (_arenaLocked && cam != null)
+        if (_cinematicOverride)
+        {
+            desiredPos = _cinematicTarget;
+        }
+        else if (_arenaLocked && cam != null)
         {
             float halfViewW = cam.orthographicSize * Mathf.Max(0.5f, cam.aspect);
             float arenaCenterX = (_arenaMinX + _arenaMaxX) * 0.5f;
@@ -162,7 +184,9 @@ public class CameraFollow : MonoBehaviour
             desiredPos = target.position + new Vector3(lookAhead, offset.y + _verticalLookAhead, offset.z);
         }
 
-        _basePosition = Vector3.SmoothDamp(_basePosition, desiredPos, ref followVelocity, 0.12f);
+        float posSmooth = _cinematicOverride ? 0.18f : 0.12f;
+        float posDt = _cinematicOverride ? Time.unscaledDeltaTime : Time.deltaTime;
+        _basePosition = Vector3.SmoothDamp(_basePosition, desiredPos, ref followVelocity, posSmooth, Mathf.Infinity, posDt);
         Vector3 shake = JuiceManager.Instance != null ? JuiceManager.Instance.CurrentShakeOffset : Vector3.zero;
         transform.position = _basePosition + shake;
     }
