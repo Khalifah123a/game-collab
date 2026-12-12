@@ -122,6 +122,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private bool _isGrounded;
     private bool _wasGrounded;
     private bool _swingHitApplied;
+    private bool _parryGlintFired;
     private bool _pendingComboSlash;
     private int _slamChainCounter;
     private int _attackPatternIndex;
@@ -771,11 +772,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _auraRenderer.sortingOrder = 9;
         _auraRenderer.color = new Color(_phaseTint.r, _phaseTint.g, _phaseTint.b, 0.55f);
 
-        // Floor / attack zone telegraph bar
+        // Floor / attack zone jagged comic hazard telegraph bar
         var telGo = new GameObject("AttackTelegraph");
         telGo.transform.SetParent(transform, false);
         _telegraphRenderer = telGo.AddComponent<SpriteRenderer>();
-        _telegraphRenderer.sprite = GetPixelSprite();
+        _telegraphRenderer.sprite = CombatAttackFeel.GetJaggedHazardSprite();
         _telegraphRenderer.sortingOrder = 10;
         telGo.SetActive(false);
 
@@ -1045,6 +1046,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
             case BossState.WindupCleave:
                 _rb.linearVelocity = new Vector2(Mathf.MoveTowards(_rb.linearVelocity.x, 0f, 24f * Time.fixedDeltaTime), _rb.linearVelocity.y);
+                if (!_parryGlintFired && _stateTimer <= 0.14f)
+                {
+                    _parryGlintFired = true;
+                    CombatAttackFeel.SpawnParryGlint(HitTransform.position + new Vector3(_facing * 0.55f, 0.35f, 0f), new Color(1f, 0.88f, 0.25f, 1f), 1.35f);
+                }
                 if (_stateTimer <= 0f) EnterAttackCleave();
                 break;
 
@@ -1062,6 +1068,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
             case BossState.WindupDash:
                 _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+                if (!_parryGlintFired && _stateTimer <= 0.14f)
+                {
+                    _parryGlintFired = true;
+                    CombatAttackFeel.SpawnParryGlint(HitTransform.position + new Vector3(_facing * 0.55f, 0.35f, 0f), new Color(1f, 0.88f, 0.25f, 1f), 1.35f);
+                }
                 if (_stateTimer <= 0f) EnterAttackDash();
                 break;
 
@@ -1076,6 +1087,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
             case BossState.P2DashWindup:
                 _rb.linearVelocity = new Vector2(0f, _rb.linearVelocity.y);
+                if (!_parryGlintFired && _stateTimer <= 0.14f)
+                {
+                    _parryGlintFired = true;
+                    CombatAttackFeel.SpawnParryGlint(HitTransform.position + new Vector3(_facing * 0.55f, 0.35f, 0f), new Color(1f, 0.88f, 0.25f, 1f), 1.35f);
+                }
                 if (_stateTimer <= 0f) EnterP2DashActive();
                 break;
 
@@ -1257,8 +1273,10 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _state = BossState.WindupCleave;
         _stateTimer = _phase == 1 ? 0.38f : 0.32f;
         _swingHitApplied = false;
-        _squashScale = new Vector2(0.86f, 1.16f);
+        _parryGlintFired = false;
+        _squashScale = new Vector2(0.84f, 1.18f);
         TriggerAnim("Windup");
+        AudioManager.Play("sfx_attack", 0.36f, 0.62f);
 
         if (_warningBadge != null)
         {
@@ -1283,6 +1301,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _squashScale = new Vector2(1.24f, 0.86f);
         TriggerAnim("Slash");
         AudioManager.Play("sfx_slash", 0.9f, _phase >= 2 ? 1.06f : 0.95f);
+        CombatAttackFeel.SpawnSlashWave(HitTransform.position + new Vector3(_facing * 1.15f, 0.1f, 0f), _facing, new Color(1f, 0.35f, 0.18f, 0.95f), 1.65f, isBite: false);
+        JuiceManager.PunchCamera(new Vector2(_facing, 0f), 0.16f);
+        JuiceManager.SpawnDustPuff(transform.position + new Vector3(-_facing * 0.45f, 0.08f, 0f));
 
         SetTelegraph(
             true,
@@ -1344,6 +1365,7 @@ public class Boss_Grounded : MonoBehaviour, IBossController
 
         AudioManager.Play("sfx_attack", 0.9f, 0.72f);
         JuiceManager.Shake(0.22f);
+        CombatAttackFeel.SpawnUnblockableFlash(HitTransform.position + Vector3.up * 0.65f, 1.45f);
         SpawnFloorSpikeWave(count: _phase >= 2 ? 4 : 3, offsetShift: 0f);
     }
 
@@ -1512,7 +1534,9 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         // Each successive dash gets tighter windup!
         _stateTimer = Mathf.Max(0.18f, 0.38f - _p2DashIndex * 0.065f);
         _swingHitApplied = false;
+        _parryGlintFired = false;
         _squashScale = new Vector2(1.18f, 0.80f);
+        AudioManager.Play("sfx_attack", 0.35f, 1.25f + _p2DashIndex * 0.08f);
 
         if (customSpriteAnimator != null && customSpriteAnimator.HasValidState("P2Dash"))
             customSpriteAnimator.Play("P2Dash", forceRestart: true);
@@ -1571,6 +1595,11 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         if (_hasArenaBounds && ((_dashDir < 0 && transform.position.x <= _arenaMinX + 1.05f) ||
                                 (_dashDir > 0 && transform.position.x >= _arenaMaxX - 1.05f)))
         {
+            if (!_swingHitApplied && (_p2DashesRemaining <= 1 || _p2DashIndex >= 1))
+            {
+                EnterWallCrashStun(-_dashDir);
+                return;
+            }
             _stateTimer = 0f;
         }
 
@@ -1627,8 +1656,10 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _state = BossState.WindupDash;
         _stateTimer = _phase == 1 ? 0.48f : (_phase == 2 ? 0.38f : 0.30f);
         _swingHitApplied = false;
+        _parryGlintFired = false;
         _squashScale = new Vector2(1.2f, 0.78f);
         TriggerAnim("Windup");
+        AudioManager.Play("sfx_attack", 0.38f, 0.75f);
 
         if (_warningBadge != null)
         {
@@ -1675,10 +1706,15 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             }
         }
 
-        // Stop early if hitting arena wall
+        // Stop early if hitting arena wall (wall-crash stun if player dodged the dash!)
         if (_hasArenaBounds && ((_dashDir < 0 && transform.position.x <= _arenaMinX + 1.05f) ||
                                 (_dashDir > 0 && transform.position.x >= _arenaMaxX - 1.05f)))
         {
+            if (!_swingHitApplied)
+            {
+                EnterWallCrashStun(-_dashDir);
+                return;
+            }
             _stateTimer = 0f;
         }
 
@@ -1710,6 +1746,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _squashScale = new Vector2(0.76f, 1.28f);
         TriggerAnim("JumpSlam");
         JuiceManager.SpawnDustPuff(transform.position + Vector3.up * 0.1f);
+        CombatAttackFeel.SpawnGroundCrack(transform.position + Vector3.up * 0.05f, new Color(1f, 0.45f, 0.15f, 0.9f), 1.6f, 0.42f);
+        CombatAttackFeel.SpawnUnblockableFlash(HitTransform.position + Vector3.up * 0.65f, 1.45f);
         AudioManager.PlayLand();
 
         if (_warningBadge != null)
@@ -1872,12 +1910,23 @@ public class Boss_Grounded : MonoBehaviour, IBossController
     private void EnterParryStun(float knockDir)
     {
         _state = BossState.Stunned;
-        _stateTimer = 0.72f;
+        _stateTimer = 1.05f;
         _pendingComboSlash = false;
-        _rb.linearVelocity = new Vector2(knockDir * 5.5f, 2.5f);
+        _p2DashesRemaining = 0;
+        _rb.linearVelocity = new Vector2(knockDir * 5.8f, 2.8f);
+        _squashScale = new Vector2(0.76f, 1.30f);
         SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
         if (_slashArcRenderer != null) _slashArcRenderer.enabled = false;
         TriggerAnim("Hurt");
+
+        Color cyan = new Color(0f, 0.95f, 1f, 1f);
+        JuiceManager.Hitstop(0.095f);
+        JuiceManager.ZoomPunch(-0.30f);
+        JuiceManager.Shake(0.38f);
+        CombatAttackFeel.SpawnParryGlint(HitTransform.position, cyan, 1.65f, playSound: false);
+        JuiceManager.SpawnHitRing(HitTransform.position, cyan, 0.4f, 3.2f, 0.25f);
+        JuiceManager.SpawnDamageNumber(HitTransform.position + Vector3.up * 1.05f, "PARRY BREAK!", cyan, 1.32f);
+
         if (_warningBadge != null)
         {
             _warningBadge.text = "STUN";
@@ -1885,6 +1934,36 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             _warningBadge.gameObject.SetActive(true);
         }
         TakeHit(1);
+    }
+
+    private void EnterWallCrashStun(float bounceDir)
+    {
+        _state = BossState.Stunned;
+        _stateTimer = 1.05f;
+        _pendingComboSlash = false;
+        _p2DashesRemaining = 0;
+        _rb.linearVelocity = new Vector2(bounceDir * 5.2f, 2.8f);
+        _squashScale = new Vector2(0.72f, 1.34f);
+        SetTelegraph(false, Vector2.zero, Vector2.one, Color.clear);
+        if (_slashArcRenderer != null) _slashArcRenderer.enabled = false;
+        TriggerAnim("Hurt");
+
+        Vector3 impactPos = HitTransform.position + new Vector3(-bounceDir * 0.55f, 0.2f, 0f);
+        Color amber = new Color(1f, 0.78f, 0.18f, 1f);
+        JuiceManager.Hitstop(0.06f);
+        JuiceManager.ZoomPunch(-0.24f);
+        JuiceManager.Shake(0.48f);
+        JuiceManager.SpawnWallSparks(impactPos, -Mathf.RoundToInt(Mathf.Sign(bounceDir)));
+        JuiceManager.SpawnDirectionalDebris(impactPos, bounceDir, amber, 8);
+        AudioManager.Play("sfx_explosion", 0.72f, 0.76f);
+        JuiceManager.SpawnDamageNumber(HitTransform.position + Vector3.up * 1.05f, "WALL CRASH!", amber, 1.32f);
+
+        if (_warningBadge != null)
+        {
+            _warningBadge.text = "STUN!";
+            _warningBadge.color = amber;
+            _warningBadge.gameObject.SetActive(true);
+        }
     }
 
     public void TakeHit(int damage)
@@ -3080,10 +3159,17 @@ public class Boss_Grounded : MonoBehaviour, IBossController
             AchievementManager.Unlock(unlockAchievementId);
         }
 
-        JuiceManager.Hitstop(0.09f);
-        JuiceManager.Shake(0.65f);
-        JuiceManager.SpawnDataDissolve(HitTransform.position, 24, _phaseTint);
+        JuiceManager.Hitstop(0.14f);
+        JuiceManager.SlowMo(0.25f, 0.40f);
+        JuiceManager.ZoomPunch(-0.42f);
+        JuiceManager.Shake(0.75f);
+        JuiceManager.TriggerImpactFlash(new Color(1f, 0.18f, 0.38f, 0.42f), 0.16f);
+        JuiceManager.SpawnHitRing(HitTransform.position, _phaseTint, 0.45f, 5.2f, 0.36f);
+        JuiceManager.SpawnHitRing(HitTransform.position, Color.white, 0.25f, 3.4f, 0.24f);
+        JuiceManager.SpawnDataDissolve(HitTransform.position, 28, _phaseTint);
+        JuiceManager.SpawnDamageNumber(HitTransform.position + Vector3.up * 1.15f, "SYSTEM PURGED!", _phaseTint, 1.45f);
         AudioManager.PlayEnemyDissolve();
+        AudioManager.Play("sfx_explosion", 0.82f, 0.78f);
 
         _onDefeatedCallback?.Invoke();
 
@@ -3160,7 +3246,8 @@ public class Boss_Grounded : MonoBehaviour, IBossController
         _telegraphRenderer.gameObject.SetActive(active);
         if (!active) return;
         _telegraphRenderer.transform.localPosition = localPos;
-        _telegraphRenderer.transform.localScale = new Vector3(size.x, size.y, 1f);
+        // GetJaggedHazardSprite() has world aspect 1.0 x 0.25 -> scale Y by 4x to match exact target height
+        _telegraphRenderer.transform.localScale = new Vector3(size.x, size.y * 4f, 1f);
         _telegraphRenderer.color = color;
     }
 

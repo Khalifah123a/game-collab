@@ -42,6 +42,12 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
     private float _flashTimer;
     private float _contactDamageTimer;
     private int _maxHitPoints;
+    private Vector3 _baseScale = Vector3.one;
+    private Vector2 _squash = Vector2.one;
+    private SpriteRenderer _diveLaser;
+    private bool _parryGlintFired;
+    private float _afterimageTimer;
+    private Vector2 _lockedTargetPos;
 
     private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
     {
@@ -90,6 +96,15 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         warning.color = Color.yellow;
         marker.GetComponent<MeshRenderer>().sortingOrder = 20;
         marker.SetActive(false);
+
+        var laserGo = new GameObject("DiveLaserTelegraph");
+        laserGo.transform.SetParent(transform, false);
+        _diveLaser = laserGo.AddComponent<SpriteRenderer>();
+        _diveLaser.sprite = CombatAttackFeel.GetJaggedHazardSprite();
+        _diveLaser.sortingOrder = 11;
+        _diveLaser.color = new Color(1f, 0.85f, 0.2f, 0.55f);
+        laserGo.SetActive(false);
+
         DynamicContactShadow.Attach(gameObject, new Vector2(0.75f, 0.18f), 11.0f, 0.36f, 0.1f);
     }
 
@@ -129,6 +144,7 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         }
         if (transform.localScale.sqrMagnitude < 0.1f) transform.localScale = Vector3.one;
         ApplyCustomArtSetup();
+        _baseScale = transform.localScale;
     }
 
     private void ApplyCustomArtSetup()
@@ -237,12 +253,35 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
                 break;
             case State.Windup:
                 body.linearVelocity = Vector2.zero;
+                _lockedTargetPos = playerPosition;
+                if (!_parryGlintFired && timer <= 0.14f)
+                {
+                    _parryGlintFired = true;
+                    CombatAttackFeel.SpawnParryGlint(transform.position + Vector3.up * 0.25f, new Color(1f, 0.88f, 0.22f, 1f), 1.15f);
+                }
                 if (timer <= 0) BeginDive(playerPosition);
                 break;
             case State.Attack:
                 body.linearVelocity = diveVelocity;
+                _afterimageTimer -= step;
+                if (_afterimageTimer <= 0f)
+                {
+                    _afterimageTimer = 0.055f;
+                    CombatAttackFeel.SpawnAfterimage(sprite, new Color(1f, 0.28f, 0.38f, 0.45f), 0.14f);
+                }
                 TryDamageDuringDive();
-                if (timer <= 0 || HitsTerrain(diveVelocity.normalized, Mathf.Max(0.2f, diveVelocity.magnitude * step))) BeginRecovery();
+                if (HitsTerrain(diveVelocity.normalized, Mathf.Max(0.2f, diveVelocity.magnitude * step)))
+                {
+                    JuiceManager.SpawnImpactSparks(transform.position + (Vector3)diveVelocity.normalized * 0.35f, new Color(1f, 0.55f, 0.25f, 1f), 0f);
+                    JuiceManager.SpawnDustPuff(transform.position);
+                    AudioManager.PlayLand();
+                    _squash = new Vector2(1.36f, 0.68f);
+                    BeginRecovery();
+                }
+                else if (timer <= 0)
+                {
+                    BeginRecovery();
+                }
                 break;
             case State.Recovery:
                 body.linearVelocity = Vector2.zero;
@@ -269,6 +308,25 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         }
 
         if (warning) warning.gameObject.SetActive(currentState == State.Windup);
+        if (_diveLaser != null)
+        {
+            bool showLaser = currentState == State.Windup;
+            _diveLaser.gameObject.SetActive(showLaser);
+            if (showLaser)
+            {
+                Vector2 aimDelta = _lockedTargetPos - body.position;
+                float len = Mathf.Clamp(aimDelta.magnitude, 1.4f, 6.5f);
+                Vector2 dir = aimDelta.sqrMagnitude > 0.01f ? aimDelta.normalized : Vector2.down;
+                float ang = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                _diveLaser.transform.localPosition = dir * (len * 0.5f / Mathf.Max(0.2f, _baseScale.x));
+                _diveLaser.transform.localRotation = Quaternion.Euler(0f, 0f, ang);
+                float laserWidth = Mathf.Lerp(0.18f, 0.07f, 1f - Mathf.Clamp01(timer / Mathf.Max(0.05f, windupTime)));
+                _diveLaser.transform.localScale = new Vector3(len / Mathf.Max(0.2f, _baseScale.x), laserWidth, 1f);
+                _diveLaser.color = timer <= 0.14f
+                    ? new Color(1f, 0.16f, 0.28f, 0.88f)
+                    : new Color(1f, 0.82f, 0.20f, 0.48f + 0.22f * Mathf.PingPong(Time.time * 10f, 1f));
+            }
+        }
         bool hasCustomArt = customSpriteAnimator != null && customSpriteAnimator.HasAnyCustomArt();
         if (sprite)
         {
@@ -324,6 +382,12 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
                 if (Mathf.Abs(dx) > 0.05f) customSpriteAnimator.SetFacing(dx);
             }
         }
+
+        Vector2 targetSquash = currentState == State.Windup
+            ? new Vector2(0.84f, 1.22f)
+            : (currentState == State.Attack ? new Vector2(1.26f, 0.80f) : Vector2.one);
+        _squash = Vector2.Lerp(_squash, targetSquash, 16f * step);
+        transform.localScale = new Vector3(_baseScale.x * _squash.x, _baseScale.y * _squash.y, _baseScale.z);
     }
 
     private void Patrol(float step)
@@ -373,8 +437,11 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
     {
         currentState = State.Windup;
         timer = windupTime;
+        _parryGlintFired = false;
+        _lockedTargetPos = player != null ? (Vector2)player.transform.position : body.position + Vector2.down;
         body.linearVelocity = Vector2.zero;
         JuiceManager.SpawnHitSlashCross(transform.position + Vector3.up * 0.1f, 45f, new Color(1f, 0.78f, 0.22f, 1f), 0.85f);
+        AudioManager.Play("sfx_attack", 0.28f, 1.45f);
     }
 
     private void BeginDive(Vector2 target)
@@ -385,14 +452,34 @@ public class Enemy_Flying : MonoBehaviour, IEnemyDamageable
         currentState = State.Attack;
         timer = diveDuration;
         damagedThisDive = false;
+        _afterimageTimer = 0f;
+        AudioManager.Play("sfx_dash", 0.65f, 1.35f);
+        JuiceManager.SpawnHitRing(transform.position, new Color(1f, 0.35f, 0.28f, 0.85f), 0.25f, 1.45f, 0.18f);
     }
 
     private void TryDamageDuringDive()
     {
         if (damagedThisDive || !player || player.IsInvulnerable || SafeZone.IsPlayerSafe) return;
         if (((Vector2)player.transform.position - body.position).sqrMagnitude > 1.15f * 1.15f) return;
+        var combat = player.GetComponent<PlayerCombat>();
+        if (combat != null && combat.IsParrying)
+        {
+            damagedThisDive = true;
+            combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
+            CombatAttackFeel.SpawnParryGlint(transform.position, new Color(0f, 0.94f, 1f, 1f), 1.4f, playSound: false);
+            JuiceManager.SpawnHitRing(transform.position, new Color(0f, 0.94f, 1f, 0.9f), 0.25f, 1.6f, 0.22f);
+            JuiceManager.Shake(0.28f);
+            currentState = State.Stunned;
+            timer = 0.6f;
+            body.linearVelocity = -diveVelocity.normalized * 4.5f;
+            return;
+        }
         damagedThisDive = true;
         player.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
+        JuiceManager.Hitstop(0.035f);
+        JuiceManager.Shake(0.22f);
+        JuiceManager.SpawnImpactSparks(player.transform.position, new Color(1f, 0.28f, 0.38f, 1f), Mathf.Sign(diveVelocity.x));
+        _squash = new Vector2(0.84f, 1.22f);
         var controller = player.GetComponent<PlayerController>();
         if (controller) controller.Knockback(diveVelocity.normalized);
     }

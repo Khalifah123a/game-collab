@@ -26,7 +26,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
     public SpriteAnimationProfile customProfile;
     public ModularSpriteAnimator customSpriteAnimator;
 
-    public enum State { Idle, Patrol, Chase, Windup, Attack, Recovery, Stunned, Dead }
+    public enum State { Idle, Patrol, Chase, Windup, Attack, Recovery, Stunned, Dead, BurrowDown, BurrowTravel, BurrowWarn, BurrowErupt }
     public State currentState = State.Patrol;
 
     public Transform HitTransform => transform;
@@ -51,7 +51,13 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
     private Vector3 _baseScale = Vector3.one;
     private Vector2 _squash = Vector2.one;
     private SpriteRenderer _biteTelegraph;
-    private static Sprite _telegraphSprite;
+    private bool _parryGlintFired;
+    private float _lungeSpeed;
+    private float _afterimageTimer;
+    private float _burrowCooldown = 2.0f;
+    private float _burrowRumbleTimer;
+    private float _burrowTargetX;
+    private bool _burrowHitApplied;
 
     private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
     {
@@ -61,18 +67,6 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         var arr = new Sprite[len];
         for (int i = 0; i < len; i++) arr[i] = source[s + i];
         return arr;
-    }
-
-    private static Sprite GetTelegraphSprite()
-    {
-        if (_telegraphSprite == null)
-        {
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            tex.SetPixels(new[] { Color.white, Color.white, Color.white, Color.white });
-            tex.Apply();
-            _telegraphSprite = Sprite.Create(tex, new Rect(0, 0, 2, 2), new Vector2(0.5f, 0.5f), 2f);
-        }
-        return _telegraphSprite;
     }
 
     private float ResolveHalfHeight()
@@ -160,9 +154,9 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         telegraphGo.transform.SetParent(transform, false);
         telegraphGo.transform.localPosition = new Vector3(0.85f, 0.05f, 0f);
         _biteTelegraph = telegraphGo.AddComponent<SpriteRenderer>();
-        _biteTelegraph.sprite = GetTelegraphSprite();
+        _biteTelegraph.sprite = CombatAttackFeel.GetJaggedHazardSprite();
         _biteTelegraph.sortingOrder = 12;
-        _biteTelegraph.color = new Color(1f, 0.35f, 0.15f, 0.55f);
+        _biteTelegraph.color = new Color(1f, 0.35f, 0.15f, 0.65f);
         telegraphGo.SetActive(false);
         DynamicContactShadow.Attach(gameObject, new Vector2(1.0f, 0.22f), 5.5f, 0.42f, 0.25f);
     }
@@ -325,6 +319,7 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         if (currentState == State.Dead) return;
         _flashTimer -= Time.fixedDeltaTime;
         _contactDamageTimer -= Time.fixedDeltaTime;
+        if (_burrowCooldown > 0f) _burrowCooldown -= Time.fixedDeltaTime;
         if (_turnCooldown > 0f) _turnCooldown -= Time.fixedDeltaTime;
         if (body != null && body.bodyType != RigidbodyType2D.Kinematic)
         {
@@ -397,10 +392,51 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
             }
         }
 
-        if (safe && (currentState == State.Windup || currentState == State.Attack)) { currentState = State.Patrol; hit = false; }
-        if (currentState == State.Windup && timer <= 0) { currentState = State.Attack; timer = 0.22f; hit = false; }
+        if (safe && (currentState == State.Windup || currentState == State.Attack
+            || currentState == State.BurrowDown || currentState == State.BurrowTravel
+            || currentState == State.BurrowWarn || currentState == State.BurrowErupt))
+        {
+            if (sprite != null) sprite.enabled = true;
+            currentState = State.Patrol;
+            hit = false;
+            _parryGlintFired = false;
+        }
+
+        // Handle Subterranean Burrow Ambush State Machine
+        if (currentState == State.BurrowDown || currentState == State.BurrowTravel
+            || currentState == State.BurrowWarn || currentState == State.BurrowErupt)
+        {
+            HandleBurrowAmbushState(groundFollowVy, groundY, halfHeight, delta, targetPos);
+            return;
+        }
+
+        if (currentState == State.Windup)
+        {
+            if (!_parryGlintFired && timer <= 0.13f)
+            {
+                _parryGlintFired = true;
+                CombatAttackFeel.SpawnParryGlint(eyePos + new Vector2(lockedDirection * 0.42f, 0.25f), new Color(1f, 0.78f, 0.2f, 1f), 1.15f);
+            }
+            if (timer <= 0f)
+            {
+                currentState = State.Attack;
+                timer = 0.22f;
+                hit = false;
+                _lungeSpeed = 7.4f;
+                _afterimageTimer = 0f;
+                CombatAttackFeel.SpawnSlashWave(eyePos + new Vector2(lockedDirection * 0.9f, 0.05f), lockedDirection, new Color(1f, 0.40f, 0.18f, 0.95f), 1.2f, isBite: true);
+                JuiceManager.SpawnDustPuff(transform.position + new Vector3(-lockedDirection * 0.35f, 0.08f, 0f));
+                AudioManager.Play("sfx_attack", 0.68f, 0.78f);
+            }
+        }
         else if (currentState == State.Attack)
         {
+            _afterimageTimer -= Time.fixedDeltaTime;
+            if (_afterimageTimer <= 0f)
+            {
+                _afterimageTimer = 0.06f;
+                CombatAttackFeel.SpawnAfterimage(sprite, new Color(1f, 0.42f, 0.22f, 0.45f), 0.14f);
+            }
             if (!hit && delta.x * lockedDirection >= -0.35f && Mathf.Abs(delta.x) < 1.9f && Mathf.Abs(delta.y) < 1.45f)
             {
                 hit = true;
@@ -408,6 +444,9 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
                 if (combat != null && combat.IsParrying)
                 {
                     combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                    CombatAttackFeel.SpawnParryGlint(eyePos + new Vector2(lockedDirection * 0.4f, 0.15f), new Color(0f, 0.94f, 1f, 1f), 1.45f, playSound: false);
+                    JuiceManager.SpawnHitRing(eyePos, new Color(0f, 0.94f, 1f, 0.9f), 0.25f, 1.5f, 0.20f);
+                    JuiceManager.Shake(0.28f);
                     currentState = State.Stunned;
                     timer = 0.7f;
                     body.linearVelocity = new Vector2(-lockedDirection * 3.8f, 1.4f);
@@ -418,6 +457,10 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
                 else if (!player.IsInvulnerable)
                 {
                     player.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                    JuiceManager.Hitstop(0.035f);
+                    JuiceManager.Shake(0.22f);
+                    JuiceManager.SpawnImpactSparks(targetPos, new Color(1f, 0.42f, 0.18f, 1f), lockedDirection);
+                    _squash = new Vector2(0.84f, 1.18f);
                     var pc = player.GetComponent<PlayerController>();
                     if (pc != null) pc.Knockback(new Vector2(lockedDirection, 0));
                 }
@@ -444,17 +487,32 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
                 lockedDirection = delta.x >= 0f ? 1f : -1f;
                 direction = lockedDirection;
                 timer = 0.34f;
+                _parryGlintFired = false;
                 JuiceManager.SpawnHitSlashCross(eyePos + new Vector2(lockedDirection * 0.2f, 0.1f), 25f, new Color(1f, 0.55f, 0.2f, 1f), 0.90f);
+                AudioManager.Play("sfx_attack", 0.30f, 0.62f);
+            }
+            else if (currentState == State.Chase && !stationary && visible && !returning && _burrowCooldown <= 0f
+                && groundY.HasValue && Mathf.Abs(delta.x) >= 3.0f && Mathf.Abs(delta.x) <= 7.8f && Mathf.Abs(delta.y) <= 2.0f)
+            {
+                BeginBurrowAmbush(delta, targetPos.x, groundY.Value);
+                return;
             }
         }
 
         float groundCheckDist = Mathf.Max(1.8f, halfHeight + 1.5f);
         float velocity = 0f;
-        if (currentState == State.Attack && !stationary)
+        if (currentState == State.Windup && !stationary)
+        {
+            float backDir = -(lockedDirection == 0f ? direction : lockedDirection);
+            bool canCoilBack = !IsWallAhead(backDir) && HasGroundAt(body.position + new Vector2(backDir * 0.45f, 0.3f), groundCheckDist);
+            if (canCoilBack && timer > 0.14f) velocity = backDir * 0.85f;
+        }
+        else if (currentState == State.Attack && !stationary)
         {
             float lungeDir = lockedDirection == 0f ? direction : lockedDirection;
             bool canLunge = !IsWallAhead(lungeDir) && HasGroundAt(body.position + new Vector2(lungeDir * 0.55f, 0.3f), groundCheckDist);
-            if (canLunge) velocity = lungeDir * 3.6f;
+            _lungeSpeed = Mathf.MoveTowards(_lungeSpeed, 0f, 36f * Time.fixedDeltaTime);
+            if (canLunge) velocity = lungeDir * Mathf.Max(1.4f, _lungeSpeed);
         }
         else if (currentState == State.Patrol || currentState == State.Chase)
         {
@@ -562,15 +620,163 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
         }
 
         Vector2 targetSquash = currentState == State.Windup
-            ? new Vector2(0.85f, 1.2f)
-            : (currentState == State.Attack ? new Vector2(1.25f, 0.85f) : Vector2.one);
+            ? new Vector2(0.80f, 1.24f)
+            : (currentState == State.Attack ? new Vector2(1.28f, 0.80f) : Vector2.one);
         _squash = Vector2.Lerp(_squash, targetSquash, 16f * Time.fixedDeltaTime);
         transform.localScale = new Vector3(_baseScale.x * _squash.x, _baseScale.y * _squash.y, _baseScale.z);
+    }
+
+    private void BeginBurrowAmbush(Vector2 delta, float targetX, float surfaceY)
+    {
+        currentState = State.BurrowDown;
+        timer = 0.24f;
+        _burrowTargetX = targetX;
+        _burrowRumbleTimer = 0f;
+        _burrowHitApplied = false;
+        direction = delta.x >= 0f ? 1f : -1f;
+        body.linearVelocity = Vector2.zero;
+        if (warning != null) warning.gameObject.SetActive(false);
+        if (_biteTelegraph != null) _biteTelegraph.gameObject.SetActive(false);
+
+        Vector3 fxPos = new Vector3(body.position.x, surfaceY + 0.08f, 0f);
+        JuiceManager.SpawnDustPuff(fxPos);
+        JuiceManager.SpawnDirectionalDebris(fxPos, -direction, new Color(1f, 0.45f, 0.2f, 1f), 5);
+        CombatAttackFeel.SpawnGroundCrack(fxPos, new Color(1f, 0.48f, 0.18f, 0.9f), 1.35f, 0.42f);
+        AudioManager.PlayLand();
+    }
+
+    private void HandleBurrowAmbushState(float groundFollowVy, float? groundY, float halfHeight, Vector2 delta, Vector2 targetPos)
+    {
+        float floorY = groundY ?? (body.position.y - halfHeight);
+        float groundCheckDist = Mathf.Max(1.8f, halfHeight + 1.5f);
+
+        if (currentState == State.BurrowDown)
+        {
+            body.linearVelocity = new Vector2(0f, groundFollowVy);
+            _squash = Vector2.Lerp(_squash, new Vector2(1.38f, 0.20f), 22f * Time.fixedDeltaTime);
+            transform.localScale = new Vector3(_baseScale.x * _squash.x, _baseScale.y * _squash.y, _baseScale.z);
+            if (timer <= 0f)
+            {
+                if (sprite != null) sprite.enabled = false;
+                currentState = State.BurrowTravel;
+                timer = 0.95f;
+            }
+        }
+        else if (currentState == State.BurrowTravel)
+        {
+            if (sprite != null && sprite.enabled) sprite.enabled = false;
+            float diffX = _burrowTargetX - body.position.x;
+            float moveDir = Mathf.Abs(diffX) > 0.15f ? Mathf.Sign(diffX) : direction;
+            direction = moveDir;
+            bool inside = Mathf.Abs(body.position.x - home.x) < chaseRadius - 0.6f;
+            bool groundAhead = HasGroundAt(body.position + new Vector2(moveDir * 0.55f, 0.3f), groundCheckDist);
+            bool wallAhead = IsWallAhead(moveDir);
+
+            float travelVx = (!inside || !groundAhead || wallAhead) ? 0f : moveDir * (chaseSpeed * 1.45f);
+            body.linearVelocity = new Vector2(travelVx, groundFollowVy);
+
+            _burrowRumbleTimer -= Time.fixedDeltaTime;
+            if (_burrowRumbleTimer <= 0f)
+            {
+                _burrowRumbleTimer = 0.10f;
+                Vector3 moundPos = new Vector3(body.position.x, floorY + 0.06f, 0f);
+                JuiceManager.SpawnDustPuff(moundPos);
+                CombatAttackFeel.SpawnGroundCrack(moundPos, new Color(1f, 0.40f, 0.15f, 0.85f), 1.15f, 0.24f);
+            }
+
+            if (timer <= 0f || Mathf.Abs(diffX) < 0.7f || travelVx == 0f)
+            {
+                currentState = State.BurrowWarn;
+                timer = 0.42f;
+                body.linearVelocity = new Vector2(0f, groundFollowVy);
+                Vector3 warnPos = new Vector3(body.position.x, floorY + 0.1f, 0f);
+                CombatAttackFeel.SpawnGroundCrack(warnPos, new Color(1f, 0.12f, 0.28f, 0.98f), 1.65f, 0.45f);
+                CombatAttackFeel.SpawnUnblockableFlash(warnPos + Vector3.up * 0.65f, 1.15f, playSound: true);
+                if (warning != null) warning.gameObject.SetActive(true);
+            }
+        }
+        else if (currentState == State.BurrowWarn)
+        {
+            body.linearVelocity = new Vector2(0f, groundFollowVy);
+            _burrowRumbleTimer -= Time.fixedDeltaTime;
+            if (_burrowRumbleTimer <= 0f)
+            {
+                _burrowRumbleTimer = 0.11f;
+                JuiceManager.SpawnRisingEmber(new Vector3(body.position.x + Random.Range(-0.4f, 0.4f), floorY + 0.12f, 0f), new Color(1f, 0.32f, 0.18f, 1f));
+            }
+            if (timer <= 0f)
+            {
+                currentState = State.BurrowErupt;
+                timer = 0.34f;
+                _burrowCooldown = 4.2f;
+                if (warning != null) warning.gameObject.SetActive(false);
+                if (sprite != null) sprite.enabled = true;
+                _squash = new Vector2(0.76f, 1.44f);
+                transform.localScale = new Vector3(_baseScale.x * _squash.x, _baseScale.y * _squash.y, _baseScale.z);
+
+                Vector3 eruptPos = new Vector3(body.position.x, floorY + 0.15f, 0f);
+                JuiceManager.Shake(0.26f);
+                JuiceManager.SpawnLandPlume(eruptPos, 1.1f, new Color(1f, 0.45f, 0.18f, 1f));
+                CombatAttackFeel.SpawnSlashWave(eruptPos + Vector3.up * 0.55f, direction, new Color(1f, 0.35f, 0.15f, 0.98f), 1.4f, isBite: true);
+                AudioManager.Play("sfx_explosion", 0.52f, 1.38f);
+                if (customSpriteAnimator != null && customSpriteAnimator.HasAnyCustomArt())
+                    customSpriteAnimator.PlaySmart("Attack", 1, "Chase", "Walk", "Idle");
+            }
+        }
+        else // BurrowErupt
+        {
+            if (sprite != null && !sprite.enabled) sprite.enabled = true;
+            body.linearVelocity = new Vector2(0f, groundFollowVy);
+            _squash = Vector2.Lerp(_squash, Vector2.one, 12f * Time.fixedDeltaTime);
+            transform.localScale = new Vector3(_baseScale.x * _squash.x, _baseScale.y * _squash.y, _baseScale.z);
+
+            if (!_burrowHitApplied && player != null && !player.isDead && !SafeZone.IsPlayerSafe)
+            {
+                float dx = Mathf.Abs(player.transform.position.x - body.position.x);
+                float dy = player.transform.position.y - floorY;
+                if (dx <= 1.25f && dy >= -0.35f && dy <= 2.1f)
+                {
+                    _burrowHitApplied = true;
+                    var combat = player.GetComponent<PlayerCombat>();
+                    if (combat != null && combat.IsParrying)
+                    {
+                        combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                        CombatAttackFeel.SpawnParryGlint(transform.position + Vector3.up * 0.4f, new Color(0f, 0.94f, 1f, 1f), 1.45f, playSound: false);
+                        JuiceManager.Shake(0.28f);
+                        currentState = State.Stunned;
+                        timer = 0.7f;
+                        return;
+                    }
+                    else if (!player.IsInvulnerable)
+                    {
+                        player.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                        JuiceManager.Hitstop(0.045f);
+                        JuiceManager.Shake(0.26f);
+                        JuiceManager.SpawnImpactSparks(targetPos, new Color(1f, 0.35f, 0.18f, 1f), 0f);
+                        var pc = player.GetComponent<PlayerController>();
+                        if (pc != null)
+                        {
+                            float pushDir = Mathf.Sign(player.transform.position.x - body.position.x);
+                            if (pushDir == 0f) pushDir = direction;
+                            pc.Knockback(new Vector2(pushDir, 0.5f));
+                        }
+                    }
+                }
+            }
+
+            if (timer <= 0f)
+            {
+                currentState = State.Recovery;
+                timer = damageCooldown;
+            }
+        }
     }
 
     public void TakeHit(int damage)
     {
         if (damage <= 0 || currentState == State.Dead) return;
+        if (currentState == State.BurrowDown || currentState == State.BurrowTravel || currentState == State.BurrowWarn) return;
+        if (sprite != null && !sprite.enabled) sprite.enabled = true;
         if (_maxHitPoints < hitPoints) _maxHitPoints = hitPoints;
         hitPoints = Mathf.Max(0, hitPoints - damage);
         _flashTimer = 0.085f;
@@ -631,7 +837,9 @@ public class Enemy_Worm : MonoBehaviour, IEnemyDamageable
 
     private void HandlePlayerContact(Collider2D other)
     {
-        if (currentState == State.Dead || currentState == State.Stunned || SafeZone.IsPlayerSafe || _contactDamageTimer > 0f) return;
+        if (currentState == State.Dead || currentState == State.Stunned
+            || currentState == State.BurrowDown || currentState == State.BurrowTravel || currentState == State.BurrowWarn
+            || SafeZone.IsPlayerSafe || _contactDamageTimer > 0f) return;
         var p = other.GetComponentInParent<PlayerHealth>();
         if (p != null && !p.isDead)
         {

@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -5,15 +6,43 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Tactical Cyberpunk Shop UI with handcrafted pixel-art visuals.
-/// Redesigned to match the FigCraft kiosk layout with Unit-74 vendor avatar,
-/// transmission feed, live chassis telemetry, and 6 tactile tuning modules.
+/// Hand-Inked Cyberpunk Workshop UI ("TOKO UPGRADE // U-74") unified with the
+/// CARRY IT OUT visual identity: Dialog_Box outer frame, overlapping Info_2 ribbon,
+/// animated Chibi courier card, edge-only UIWaterWaveEffect borders, slanted
+/// jagged Shop_Card / Shop_Card_Hover modules, and stark-white hover inversion.
+/// Preserves all public methods, ShopCatalog integration & GameManagerShopWallet.
 /// </summary>
 public class ShopUI : MonoBehaviour
 {
     public static ShopUI Instance { get; private set; }
     public bool IsOpen => _isOpen;
     public static bool IsShopOpen => Instance != null && Instance._isOpen;
+
+    private static readonly Color ColInkDark = new Color32(0, 22, 34, 255);
+    private static readonly Color ColDarkTeal = new Color32(0, 47, 64, 255);
+    private static readonly Color ColElectricCyan = new Color32(0, 217, 255, 255);
+    private static readonly Color ColCrimsonPink = new Color32(255, 0, 66, 255);
+    private static readonly Color ColNeonMint = new Color32(54, 245, 155, 255);
+
+    private class ShopCardEntry
+    {
+        public int Index;
+        public RectTransform Rt;
+        public Image BgImg;
+        public Text TitleTxt;
+        public Text CategoryTxt;
+        public Text DescTxt;
+        public Text StatTxt;
+        public Text LevelTxt;
+        public Image PriceBadgeImg;
+        public Text PriceTxt;
+        public Text ActionTxt;
+        public UIWaterWaveEffect Wave;
+        public Color ThemeColor;
+        public bool Maxed;
+        public bool Afford;
+        public float CurrentScale = 1f;
+    }
 
     private bool _isOpen;
     private object _owner;
@@ -22,6 +51,7 @@ public class ShopUI : MonoBehaviour
     private Canvas _canvas;
     private CanvasGroup _canvasGroup;
     private RectTransform _panelRt;
+    private RectTransform _discRt;
     private Text _balanceText;
     private Text _footerHint;
 
@@ -33,12 +63,24 @@ public class ShopUI : MonoBehaviour
     private Text _telemClingText;
 
     private readonly List<Button> _buttons = new List<Button>();
-    private readonly List<Text> _titleTexts = new List<Text>();
-    private readonly List<Text> _levelTexts = new List<Text>();
-    private readonly List<Text> _descTexts = new List<Text>();
-    private readonly List<Text> _statPillTexts = new List<Text>();
-    private readonly List<Text> _priceTexts = new List<Text>();
-    private readonly List<Image> _priceBadges = new List<Image>();
+    private readonly List<ShopCardEntry> _cards = new List<ShopCardEntry>();
+    private int _selectedIndex;
+
+    // Cached UI_UX Sprites
+    private Sprite _sprDialogBox;
+    private Sprite _sprInfo1;
+    private Sprite _sprInfo2;
+    private Sprite _sprFooter;
+    private Sprite _sprSpinningDisc;
+    private Sprite _sprBtn1;
+    private Sprite _sprBtn1Hover;
+    private Sprite _sprBtn3;
+    private Sprite _sprBtn3Hover;
+    private Sprite _sprCardNormal;
+    private Sprite _sprCardHover;
+    private Sprite _sprPriceAfford;
+    private Sprite _sprPriceLocked;
+    private Sprite _sprPriceMaxed;
 
     private readonly GameManagerShopWallet _wallet = new GameManagerShopWallet();
     private Coroutine _animCoroutine;
@@ -53,21 +95,21 @@ public class ShopUI : MonoBehaviour
     };
 
     private static readonly string[] ShopCategories = {
-        "GERAK",
-        "SERANGAN",
-        "SENJATA",
-        "SERANGAN",
-        "SERANGAN",
-        "GERAK"
+        "MOBILITAS // DINDING",
+        "ARMAMENT // DAYA SERANG",
+        "SENJATA // NEON BLADE",
+        "ARMAMENT // JANGKAUAN",
+        "ACTUATOR // KECEPATAN",
+        "SERVO // KECEPATAN LARI"
     };
 
     private static readonly Color[] ShopColors = {
-        new Color(0.21f, 0.96f, 0.61f), // 0: Mint
-        new Color(0.94f, 0.48f, 0.16f), // 1: Orange
-        new Color(0.00f, 0.94f, 1.00f), // 2: Cyan
-        new Color(0.21f, 0.96f, 0.61f), // 3: Mint
-        new Color(0.94f, 0.48f, 0.16f), // 4: Orange
-        new Color(0.21f, 0.96f, 0.61f)  // 5: Mint
+        new Color32(54, 245, 155, 255),  // 0: Mint
+        new Color32(255, 154, 46, 255),  // 1: Amber
+        new Color32(0, 217, 255, 255),   // 2: Cyan
+        new Color32(54, 245, 155, 255),  // 3: Mint
+        new Color32(255, 154, 46, 255),  // 4: Amber
+        new Color32(0, 217, 255, 255)    // 5: Cyan
     };
 
     public static ShopUI Ensure()
@@ -80,6 +122,7 @@ public class ShopUI : MonoBehaviour
     {
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
         Instance = this;
+        LoadAssets();
         BuildCanvas();
         gameObject.SetActive(false);
     }
@@ -87,6 +130,24 @@ public class ShopUI : MonoBehaviour
     private void OnDestroy()
     {
         if (Instance == this) Instance = null;
+    }
+
+    private void LoadAssets()
+    {
+        _sprDialogBox = Resources.Load<Sprite>("UI_UX/Dialogue/Dialog_Box");
+        _sprInfo1 = Resources.Load<Sprite>("UI_UX/MainMenu/Info_1");
+        _sprInfo2 = Resources.Load<Sprite>("UI_UX/MainMenu/Info_2");
+        _sprFooter = Resources.Load<Sprite>("UI_UX/MainMenu/Footer");
+        _sprSpinningDisc = Resources.Load<Sprite>("UI_UX/MainMenu/Spinning_Disc");
+        _sprBtn1 = Resources.Load<Sprite>("UI_UX/MainMenu/Button_1");
+        _sprBtn1Hover = Resources.Load<Sprite>("UI_UX/MainMenu/Button_1_Hover");
+        _sprBtn3 = Resources.Load<Sprite>("UI_UX/MainMenu/Button_3");
+        _sprBtn3Hover = Resources.Load<Sprite>("UI_UX/MainMenu/Button_3_Hover");
+        _sprCardNormal = Resources.Load<Sprite>("UI_UX/ShopProtocol/Shop_Card");
+        _sprCardHover = Resources.Load<Sprite>("UI_UX/ShopProtocol/Shop_Card_Hover");
+        _sprPriceAfford = Resources.Load<Sprite>("UI_UX/ShopProtocol/Shop_PriceTag_Afford");
+        _sprPriceLocked = Resources.Load<Sprite>("UI_UX/ShopProtocol/Shop_PriceTag_Locked");
+        _sprPriceMaxed = Resources.Load<Sprite>("UI_UX/ShopProtocol/Shop_PriceTag_Maxed");
     }
 
     public void Open(object owner = null)
@@ -97,9 +158,11 @@ public class ShopUI : MonoBehaviour
         EnsureEventSystem();
         _owner = owner;
         _isOpen = true;
+        _selectedIndex = 0;
         gameObject.SetActive(true);
         Freeze();
         Refresh();
+        SelectCard(0, playSound: false);
         AudioManager.PlayUIOpen();
         AudioManager.SetMuffled(true);
 
@@ -154,15 +217,17 @@ public class ShopUI : MonoBehaviour
         float duration = 0.20f;
         float elapsed = 0f;
         _canvasGroup.alpha = 0f;
-        _panelRt.localScale = new Vector3(0.94f, 0.94f, 1f);
+        _panelRt.localScale = new Vector3(0.92f, 0.92f, 1f);
 
         while (elapsed < duration)
         {
             elapsed += Time.unscaledDeltaTime;
             float t = Mathf.Clamp01(elapsed / duration);
-            float ease = 1f - Mathf.Pow(1f - t, 3f);
-            _canvasGroup.alpha = ease;
-            _panelRt.localScale = Vector3.LerpUnclamped(new Vector3(0.94f, 0.94f, 1f), Vector3.one, ease);
+            float c1 = 1.70158f;
+            float c3 = c1 + 1f;
+            float s = 1f + c3 * Mathf.Pow(t - 1f, 3) + c1 * Mathf.Pow(t - 1f, 2);
+            _canvasGroup.alpha = Mathf.Clamp01(t * 1.5f);
+            _panelRt.localScale = new Vector3(Mathf.LerpUnclamped(0.92f, 1f, s), Mathf.LerpUnclamped(0.92f, 1f, s), 1f);
             yield return null;
         }
 
@@ -192,6 +257,7 @@ public class ShopUI : MonoBehaviour
     public void TryBuy(int index)
     {
         if (index < 0 || index >= ShopCatalog.Entries.Length) return;
+        SelectCard(index, playSound: false);
         var entry = ShopCatalog.Entries[index];
         var result = ShopRules.Buy(_wallet, entry);
 
@@ -212,121 +278,169 @@ public class ShopUI : MonoBehaviour
     private IEnumerator FlashBalanceRed()
     {
         if (_balanceText == null) yield break;
-        var origColor = PixelUIKit.Mint;
-        _balanceText.color = PixelUIKit.Crimson;
-        yield return new WaitForSecondsRealtime(0.25f);
-        if (_balanceText != null) _balanceText.color = origColor;
+        _balanceText.color = ColCrimsonPink;
+        yield return new WaitForSecondsRealtime(0.28f);
+        if (_balanceText != null) _balanceText.color = ColDarkTeal;
+    }
+
+    public void SelectCard(int index, bool playSound)
+    {
+        if (_cards.Count == 0) return;
+        int clamped = Mathf.Clamp(index, 0, _cards.Count - 1);
+        bool changed = _selectedIndex != clamped;
+        _selectedIndex = clamped;
+
+        if (playSound && changed && Application.isPlaying)
+        {
+            AudioManager.PlayUIClick();
+        }
+
+        ApplyAllCardVisuals();
+    }
+
+    private void ApplyAllCardVisuals()
+    {
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            var c = _cards[i];
+            if (c == null || c.BgImg == null) continue;
+            bool selected = (i == _selectedIndex);
+
+            c.BgImg.sprite = selected ? (_sprCardHover ?? _sprCardNormal) : _sprCardNormal;
+            if (c.TitleTxt != null) c.TitleTxt.color = selected ? ColInkDark : Color.white;
+            if (c.CategoryTxt != null) c.CategoryTxt.color = selected ? ColCrimsonPink : new Color(0.55f, 0.72f, 0.85f, 0.9f);
+            if (c.DescTxt != null) c.DescTxt.color = selected ? new Color32(25, 42, 62, 255) : new Color(0.75f, 0.85f, 0.95f, 0.95f);
+            if (c.StatTxt != null) c.StatTxt.color = selected ? ColInkDark : c.ThemeColor;
+            if (c.LevelTxt != null)
+            {
+                c.LevelTxt.color = c.Maxed
+                    ? (selected ? ColDarkTeal : ColElectricCyan)
+                    : (selected ? ColCrimsonPink : (c.Afford ? ColNeonMint : new Color(0.65f, 0.74f, 0.85f, 0.9f)));
+            }
+            if (c.Wave != null)
+            {
+                if (selected) c.Wave.SetWaveIntensity(4.5f, 2.5f, 4.6f);
+                else c.Wave.SetWaveIntensity(2.0f, 1.2f, 2.4f);
+            }
+        }
     }
 
     public void Refresh()
     {
         var gm = GameManager.Instance;
-        int balance = gm != null ? gm.AvailableDataBits : 0;
+        int balance = gm != null ? gm.AvailableDataBits : 500;
         if (_balanceText != null)
-            _balanceText.text = $"{balance:N0} DATA BITS";
+            _balanceText.text = $"{balance:N0} DB";
 
-        // Update live telemetry
         int wpnLv = _wallet.GetLevel(2);
         int wpnDmg = _wallet.GetLevel(1);
         int atkSpd = _wallet.GetLevel(4);
         int runSpd = _wallet.GetLevel(5);
         int cling = _wallet.GetLevel(0);
 
-        if (_telemTierText != null) _telemTierText.text = $"SENJATA:     MK-{(wpnLv + 1)}";
-        if (_telemDmgText != null) _telemDmgText.text = $"DAMAGE:      +{(wpnDmg + 1)} DMG";
-        if (_telemSpdText != null) _telemSpdText.text = $"SERANG:      {(100 + atkSpd * 10)}%";
-        if (_telemRunText != null) _telemRunText.text = $"LARI:        {(6.00f + runSpd * 0.25f):F2} m/s";
-        if (_telemClingText != null) _telemClingText.text = $"PANJAT:      {(0.50f + cling * 0.15f):F2} dtk";
+        if (_telemTierText != null) _telemTierText.text = $"SENJATA:   MK-{(wpnLv + 1)}";
+        if (_telemDmgText != null) _telemDmgText.text = $"DAMAGE:    +{(wpnDmg + 1)} DMG";
+        if (_telemSpdText != null) _telemSpdText.text = $"SERANG:    {(100 + atkSpd * 10)}%";
+        if (_telemRunText != null) _telemRunText.text = $"LARI:      {(6.00f + runSpd * 0.25f):F2} m/s";
+        if (_telemClingText != null) _telemClingText.text = $"PANJAT:    {(0.50f + cling * 0.15f):F2} dtk";
 
-        for (int i = 0; i < ShopCatalog.Entries.Length && i < _buttons.Count; i++)
+        for (int i = 0; i < ShopCatalog.Entries.Length && i < _cards.Count; i++)
         {
             var entry = ShopCatalog.Entries[i];
+            var card = _cards[i];
             int level = _wallet.GetLevel(i);
             int max = _wallet.GetMaxLevel(i);
             int cost = ShopRules.NextCost(_wallet, entry);
-            bool maxed = level >= max;
-            bool afford = !maxed && _wallet.CanAfford(cost);
+            card.Maxed = level >= max;
+            card.Afford = !card.Maxed && _wallet.CanAfford(cost);
 
-            if (i < _titleTexts.Count && _titleTexts[i] != null)
-                _titleTexts[i].text = i < ShopTitles.Length ? ShopTitles[i] : entry.Label.ToUpperInvariant();
+            if (card.TitleTxt != null)
+                card.TitleTxt.text = i < ShopTitles.Length ? ShopTitles[i] : entry.Label.ToUpperInvariant();
 
-            if (i < _levelTexts.Count && _levelTexts[i] != null)
+            if (card.LevelTxt != null)
             {
                 string pips = BuildPips(level, max);
-                if (maxed)
+                card.LevelTxt.text = card.Maxed
+                    ? $"TIER {level}/{max}  {pips}  [MAX]"
+                    : $"TIER {level}/{max}  {pips}";
+            }
+
+            if (card.DescTxt != null)
+                card.DescTxt.text = entry.Effect;
+
+            if (card.StatTxt != null)
+                card.StatTxt.text = GetStatDeltaPreview(i, level, max);
+
+            if (card.PriceBadgeImg != null)
+            {
+                card.PriceBadgeImg.sprite = card.Maxed
+                    ? (_sprPriceMaxed ?? card.PriceBadgeImg.sprite)
+                    : (card.Afford ? (_sprPriceAfford ?? card.PriceBadgeImg.sprite) : (_sprPriceLocked ?? card.PriceBadgeImg.sprite));
+            }
+
+            if (card.PriceTxt != null)
+            {
+                if (card.Maxed)
                 {
-                    _levelTexts[i].text = $"TIER {level}/{max}  {pips}  [MAXED]";
-                    _levelTexts[i].color = PixelUIKit.Cyan;
+                    card.PriceTxt.text = "MAX";
+                    card.PriceTxt.color = ColElectricCyan;
                 }
                 else
                 {
-                    _levelTexts[i].text = $"TIER {level}/{max}  {pips}";
-                    _levelTexts[i].color = afford ? PixelUIKit.Mint : PixelUIKit.TextMuted;
+                    card.PriceTxt.text = $"{cost} DB";
+                    card.PriceTxt.color = card.Afford ? ColInkDark : ColCrimsonPink;
                 }
             }
 
-            if (i < _descTexts.Count && _descTexts[i] != null)
+            if (card.ActionTxt != null)
             {
-                _descTexts[i].text = entry.Effect;
-            }
-
-            if (i < _statPillTexts.Count && _statPillTexts[i] != null)
-            {
-                _statPillTexts[i].text = GetStatDeltaPreview(i, level, max);
-            }
-
-            if (i < _priceTexts.Count && _priceTexts[i] != null)
-            {
-                if (maxed)
+                if (card.Maxed)
                 {
-                    _priceTexts[i].text = "MAXED";
-                    _priceTexts[i].color = PixelUIKit.Cyan;
+                    card.ActionTxt.text = "PENUH";
+                    card.ActionTxt.color = Color.white;
+                }
+                else if (card.Afford)
+                {
+                    card.ActionTxt.text = "BELI >>";
+                    card.ActionTxt.color = ColDarkTeal;
                 }
                 else
                 {
-                    _priceTexts[i].text = $"{cost} DB";
-                    _priceTexts[i].color = afford ? PixelUIKit.Mint : PixelUIKit.Crimson;
+                    card.ActionTxt.text = "KURANG";
+                    card.ActionTxt.color = new Color(1f, 0.72f, 0.78f, 1f);
                 }
-            }
-
-            if (i < _priceBadges.Count && _priceBadges[i] != null)
-            {
-                if (maxed)
-                    _priceBadges[i].color = new Color(0.04f, 0.16f, 0.24f, 0.95f);
-                else if (afford)
-                    _priceBadges[i].color = new Color(0.04f, 0.20f, 0.14f, 0.95f);
-                else
-                    _priceBadges[i].color = new Color(0.20f, 0.08f, 0.08f, 0.95f);
             }
         }
+
+        ApplyAllCardVisuals();
     }
 
     private static string GetStatDeltaPreview(int index, int level, int max)
     {
         switch (index)
         {
-            case 0: // Wall Cling
+            case 0:
                 float curCling = 0.50f + level * 0.15f;
                 float nxtCling = 0.50f + Mathf.Min(max, level + 1) * 0.15f;
-                return $"HOLD: {curCling:F2}s → {nxtCling:F2}s (+0.15s)";
-            case 1: // Weapon Damage
+                return $"HOLD: {curCling:F2}s -> {nxtCling:F2}s (+0.15s)";
+            case 1:
                 int curDmg = level + 1;
                 int nxtDmg = Mathf.Min(max, level + 1) + 1;
-                return $"DMG: {curDmg} → {nxtDmg} (+1 Melee DMG)";
-            case 2: // Weapon Level
-                return $"TIER: MK-{level + 1} → MK-{Mathf.Min(max, level + 1) + 1} (Neon Blade)";
-            case 3: // Weapon Range
+                return $"DMG: {curDmg} -> {nxtDmg} (+1 Melee)";
+            case 2:
+                return $"TIER: MK-{level + 1} -> MK-{Mathf.Min(max, level + 1) + 1} (Neon Blade)";
+            case 3:
                 float curReach = 1.00f + level * 0.25f;
                 float nxtReach = 1.00f + Mathf.Min(max, level + 1) * 0.25f;
-                return $"REACH: {curReach:F2}x → {nxtReach:F2}x (+0.25m)";
-            case 4: // Attack Speed
+                return $"REACH: {curReach:F2}x -> {nxtReach:F2}x";
+            case 4:
                 int curSpd = 100 + level * 10;
                 int nxtSpd = 100 + Mathf.Min(max, level + 1) * 10;
-                return $"SWING: {curSpd}% → {nxtSpd}% (+10% SPD)";
-            case 5: // Run Speed
+                return $"SWING: {curSpd}% -> {nxtSpd}% (+10%)";
+            case 5:
                 float curRun = 6.00f + level * 0.25f;
                 float nxtRun = 6.00f + Mathf.Min(max, level + 1) * 0.25f;
-                return $"SPEED: {curRun:F2} → {nxtRun:F2} (+0.25 m/s)";
+                return $"SPEED: {curRun:F2} -> {nxtRun:F2} m/s";
             default:
                 return "UPGRADE READY";
         }
@@ -347,6 +461,23 @@ public class ShopUI : MonoBehaviour
     {
         if (!_isOpen) return;
 
+        float dt = Time.unscaledDeltaTime;
+
+        if (_discRt != null)
+        {
+            _discRt.Rotate(0f, 0f, -10f * dt);
+        }
+
+        // Smooth scale feedback on selected card
+        for (int i = 0; i < _cards.Count; i++)
+        {
+            var c = _cards[i];
+            if (c == null || c.Rt == null) continue;
+            float target = (i == _selectedIndex) ? 1.022f : 1.0f;
+            c.CurrentScale = Mathf.Lerp(c.CurrentScale, target, 18f * dt);
+            c.Rt.localScale = new Vector3(c.CurrentScale, c.CurrentScale, 1f);
+        }
+
         var input = InputManager.Instance;
         if (input != null)
         {
@@ -362,6 +493,21 @@ public class ShopUI : MonoBehaviour
                 TryBuy(i);
                 return;
             }
+        }
+
+        // Grid keyboard navigation [W/A/S/D / Arrows] + [Enter/Space]
+        if (_cards.Count > 0)
+        {
+            if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D))
+                SelectCard((_selectedIndex + 1) % _cards.Count, playSound: true);
+            else if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A))
+                SelectCard((_selectedIndex - 1 + _cards.Count) % _cards.Count, playSound: true);
+            else if (Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S))
+                SelectCard((_selectedIndex + 2) % _cards.Count, playSound: true);
+            else if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W))
+                SelectCard((_selectedIndex - 2 + _cards.Count) % _cards.Count, playSound: true);
+            else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+                TryBuy(_selectedIndex);
         }
 
         if (Input.GetKeyDown(KeyCode.Tab))
@@ -405,404 +551,311 @@ public class ShopUI : MonoBehaviour
 
         var scaler = gameObject.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1280, 720);
+        scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.matchWidthOrHeight = 0.5f;
 
         gameObject.AddComponent<GraphicRaycaster>();
         _canvasGroup = gameObject.AddComponent<CanvasGroup>();
 
-        // 1. Semi-transparent Backdrop Dimmer
-        var dimmerGo = new GameObject("Dimmer", typeof(RectTransform), typeof(Image), typeof(Button));
-        dimmerGo.transform.SetParent(transform, false);
-        var dimmerRt = dimmerGo.GetComponent<RectTransform>();
-        dimmerRt.anchorMin = Vector2.zero; dimmerRt.anchorMax = Vector2.one;
-        dimmerRt.offsetMin = Vector2.zero; dimmerRt.offsetMax = Vector2.zero;
-        var dimmerImg = dimmerGo.GetComponent<Image>();
-        dimmerImg.color = new Color(0.02f, 0.035f, 0.06f, 0.88f);
-        var dimmerBtn = dimmerGo.GetComponent<Button>();
+        // 1. Dark Backdrop Dimmer + Rotating Spinning_Disc watermark
+        var dimmerImg = CreateRectPanel(transform, "Dimmer", Vector2.zero, Vector2.one, new Color(0.02f, 0.04f, 0.08f, 0.86f));
+        dimmerImg.raycastTarget = true;
+        var dimmerBtn = dimmerImg.gameObject.AddComponent<Button>();
+        dimmerBtn.transition = Selectable.Transition.None;
         dimmerBtn.onClick.AddListener(Close);
 
-        // 2. Main Shop Panel Frame (1180 x 640)
-        var panelGo = new GameObject("ShopPanel", typeof(RectTransform));
+        if (_sprSpinningDisc != null)
+        {
+            var discImg = CreateSpriteImage(transform, "BackdropDisc", _sprSpinningDisc, new Vector2(0.24f, 0.14f), new Vector2(0.76f, 0.86f), new Color(0.45f, 0.90f, 1f, 0.14f));
+            discImg.preserveAspect = true;
+            _discRt = discImg.rectTransform;
+        }
+
+        // 2. Main Hand-Inked Panel (1540 x 860, Dialog_Box jagged cyan frame — NO RectMask2D)
+        var panelGo = new GameObject("ShopPanel", typeof(RectTransform), typeof(Image));
         panelGo.transform.SetParent(transform, false);
         _panelRt = panelGo.GetComponent<RectTransform>();
         _panelRt.anchorMin = new Vector2(0.5f, 0.5f);
         _panelRt.anchorMax = new Vector2(0.5f, 0.5f);
-        _panelRt.sizeDelta = new Vector2(1180f, 640f);
+        _panelRt.sizeDelta = new Vector2(1540f, 860f);
         _panelRt.anchoredPosition = Vector2.zero;
 
-        // Custom High-Res AI Shop Art Backdrop (if present)
-        var aiShopBg = Resources.Load<Sprite>("GeneratedUI/shop_ui_screen");
-        if (aiShopBg != null)
-        {
-            var bgGo = new GameObject("AIShopBackdrop", typeof(RectTransform), typeof(Image));
-            bgGo.transform.SetParent(panelGo.transform, false);
-            var bgRt = bgGo.GetComponent<RectTransform>();
-            bgRt.anchorMin = Vector2.zero;
-            bgRt.anchorMax = Vector2.one;
-            bgRt.offsetMin = Vector2.zero;
-            bgRt.offsetMax = Vector2.zero;
-            var bgImg = bgGo.GetComponent<Image>();
-            bgImg.sprite = aiShopBg;
-            bgImg.color = new Color(1f, 1f, 1f, 0.22f);
-            bgImg.preserveAspect = false;
-            bgImg.raycastTarget = false;
-        }
+        var panelImg = panelGo.GetComponent<Image>();
+        panelImg.sprite = _sprDialogBox
+                          ?? PixelUIKit.GetSteppedSprite("shop_box_fb", 64, 64, new Color32(12, 16, 22, 248), ColElectricCyan, Color.black, 4, 12);
+        panelImg.preserveAspect = false;
+        panelImg.color = Color.white;
+        panelImg.raycastTarget = true;
+        AttachEdgeWave(panelGo, ampY: 2.2f, ampX: 1.4f, topStart: 0.91f, botEnd: 0.09f, sideW: 0.035f, phase: 0.2f);
 
-        PixelUIKit.CreateSteppedPanel(
+        // 3. Overlapping Top-Left Jagged Info_2 Header Ribbon
+        var hdrRibbon = CreateSpriteImage(
             panelGo.transform,
-            "PanelBacking",
-            Vector2.zero,
-            Vector2.one,
-            new Color32(8, 14, 24, 230),
-            PixelUIKit.BorderSlate,
-            PixelUIKit.Mint,
-            5);
+            "ShopHeader_Info_2",
+            _sprInfo2,
+            new Vector2(0.025f, 0.935f),
+            new Vector2(0.420f, 1.050f),
+            Color.white);
+        hdrRibbon.preserveAspect = false;
+        if (_sprInfo2 == null) hdrRibbon.color = Color.white;
+        AttachEdgeWave(hdrRibbon.gameObject, ampY: 2.2f, ampX: 1.4f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 1.1f);
 
-        // 3. Left Sidebar: Unit-74 Vendor Kiosk & Telemetry (0.00 to 0.28 width)
+        var hdrIcon = CreateSpriteImage(hdrRibbon.transform, "HdrIcon", PixelUIKit.GetIcon("keys"), new Vector2(0.095f, 0.30f), new Vector2(0.165f, 0.76f), ColInkDark);
+        hdrIcon.preserveAspect = true;
+        PixelUIKit.CreatePixelLabel(
+            hdrRibbon.transform,
+            "HdrTitle",
+            "TOKO UPGRADE // U-74",
+            new Vector2(0.180f, 0.24f),
+            new Vector2(0.900f, 0.84f),
+            24,
+            ColInkDark,
+            TextAnchor.MiddleLeft,
+            false);
+
+        // 4. Top-Right Jagged Action Buttons (Chip Skill [TAB] & Tutup [ESC])
+        BuildFigmaHeaderButton(
+            panelGo.transform,
+            "BtnChipSkill",
+            _sprBtn1,
+            _sprBtn1Hover,
+            "bolt",
+            "CHIP SKILL [TAB]",
+            isDanger: false,
+            new Vector2(0.565f, 0.905f),
+            new Vector2(0.775f, 0.985f),
+            SwitchToOverclockTerminal);
+
+        BuildFigmaHeaderButton(
+            panelGo.transform,
+            "BtnClose",
+            _sprBtn3,
+            _sprBtn3Hover,
+            "back",
+            "TUTUP [ESC]",
+            isDanger: true,
+            new Vector2(0.790f, 0.905f),
+            new Vector2(0.968f, 0.985f),
+            Close);
+
+        // 5. Left Sidebar: Workshop Card + Telemetry + Info_2 Wallet
         BuildSidebar(panelGo.transform);
 
-        // 4. Right Content Area: 6 Module Cards (0.28 to 1.00 width)
-        BuildMainContent(panelGo.transform);
+        // 6. Right 2x3 Hand-Inked Module Grid
+        BuildUpgradeGrid(panelGo.transform);
+
+        // 7. Bottom Footer Bar
+        BuildFooter(panelGo.transform);
+    }
+
+    private static void BuildFigmaHeaderButton(
+        Transform parent,
+        string name,
+        Sprite normalSpr,
+        Sprite hoverSpr,
+        string iconName,
+        string label,
+        bool isDanger,
+        Vector2 aMin,
+        Vector2 aMax,
+        Action onClick)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+        go.transform.SetParent(parent, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = aMin;
+        rt.anchorMax = aMax;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+
+        var img = go.GetComponent<Image>();
+        img.sprite = normalSpr ?? PixelUIKit.GetSteppedSprite(name + "_fb", 48, 24, isDanger ? ColCrimsonPink : ColElectricCyan, Color.black, Color.black, 2);
+        img.preserveAspect = false;
+        img.color = Color.white;
+        img.raycastTarget = true;
+        AttachEdgeWave(go, ampY: 2.2f, ampX: 1.2f, topStart: 0.74f, botEnd: 0.28f, sideW: 0.06f, phase: isDanger ? 1.8f : 0.6f);
+
+        var iconImg = CreateSpriteImage(go.transform, "Icon", PixelUIKit.GetIcon(iconName), new Vector2(0.068f, 0.390f), new Vector2(0.148f, 0.650f), Color.white);
+        iconImg.preserveAspect = true;
+
+        var lblTxt = PixelUIKit.CreatePixelLabel(
+            go.transform,
+            "Label",
+            label,
+            new Vector2(0.210f, 0.260f),
+            new Vector2(0.895f, 0.800f),
+            19,
+            isDanger ? Color.white : ColInkDark,
+            TextAnchor.MiddleCenter,
+            false);
+
+        var btn = go.GetComponent<Button>();
+        btn.transition = Selectable.Transition.None;
+        btn.targetGraphic = img;
+        btn.onClick.AddListener(() => onClick?.Invoke());
+
+        var trigger = go.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ =>
+        {
+            if (hoverSpr != null) img.sprite = hoverSpr;
+            lblTxt.color = Color.black;
+            iconImg.color = isDanger ? ColInkDark : Color.white;
+        });
+        trigger.triggers.Add(enter);
+
+        var exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+        exit.callback.AddListener(_ =>
+        {
+            if (normalSpr != null) img.sprite = normalSpr;
+            lblTxt.color = isDanger ? Color.white : ColInkDark;
+            iconImg.color = Color.white;
+        });
+        trigger.triggers.Add(exit);
     }
 
     private void BuildSidebar(Transform parent)
     {
-        var sideGo = new GameObject("LeftSidebar", typeof(RectTransform), typeof(Image));
-        sideGo.transform.SetParent(parent, false);
-        var sideRt = sideGo.GetComponent<RectTransform>();
-        sideRt.anchorMin = new Vector2(0f, 0f);
-        sideRt.anchorMax = new Vector2(0.28f, 1f);
-        sideRt.offsetMin = Vector2.zero; sideRt.offsetMax = Vector2.zero;
-        var sideImg = sideGo.GetComponent<Image>();
-        sideImg.color = new Color(0.025f, 0.04f, 0.07f, 0.95f);
+        // Top Workshop Card (Info_1 with animated Chibi sprite)
+        var workshopCard = CreateSpriteImage(
+            parent,
+            "Sidebar_Workshop_Info_1",
+            _sprInfo1,
+            new Vector2(0.032f, 0.610f),
+            new Vector2(0.285f, 0.885f),
+            Color.white);
+        workshopCard.preserveAspect = false;
+        if (_sprInfo1 == null) workshopCard.color = ColDarkTeal;
+        AttachEdgeWave(workshopCard.gameObject, ampY: 2.2f, ampX: 1.3f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 0.8f);
 
-        // Vertical Mint Divider
-        var divGo = new GameObject("SideDivider", typeof(RectTransform), typeof(Image));
-        divGo.transform.SetParent(parent, false);
-        var divRt = divGo.GetComponent<RectTransform>();
-        divRt.anchorMin = new Vector2(0.28f, 0f);
-        divRt.anchorMax = new Vector2(0.282f, 1f);
-        divRt.offsetMin = Vector2.zero; divRt.offsetMax = Vector2.zero;
-        var divImg = divGo.GetComponent<Image>();
-        divImg.color = PixelUIKit.Mint;
-
-        // 1. Vendor Avatar & Identity Card
-        var venCard = new GameObject("VendorHeaderCard", typeof(RectTransform), typeof(Image));
-        venCard.transform.SetParent(sideGo.transform, false);
-        var venRt = venCard.GetComponent<RectTransform>();
-        venRt.anchorMin = new Vector2(0.05f, 0.81f);
-        venRt.anchorMax = new Vector2(0.95f, 0.97f);
-        venRt.offsetMin = Vector2.zero; venRt.offsetMax = Vector2.zero;
-        var venImg = venCard.GetComponent<Image>();
-        venImg.sprite = PixelUIKit.GetSteppedSprite("ven_card_bg", 48, 24, new Color32(8, 18, 32, 240), PixelUIKit.BorderSlate, new Color32(0, 0, 0, 0), 2);
-        venImg.type = Image.Type.Sliced;
-
-        // U-74 Avatar Box
-        var avGo = new GameObject("AvatarBox", typeof(RectTransform), typeof(Image));
-        avGo.transform.SetParent(venCard.transform, false);
-        var avRt = avGo.GetComponent<RectTransform>();
-        avRt.anchorMin = new Vector2(0.05f, 0.18f);
-        avRt.anchorMax = new Vector2(0.24f, 0.82f);
-        avRt.offsetMin = Vector2.zero; avRt.offsetMax = Vector2.zero;
-        var avImg = avGo.GetComponent<Image>();
-        avImg.color = new Color(0.05f, 0.16f, 0.12f, 0.95f);
+        Sprite c1 = Resources.Load<Sprite>("UI_UX/Loading/Chibi_Loading_1");
+        Sprite c2 = Resources.Load<Sprite>("UI_UX/Loading/Chibi_Loading_2");
+        var chibiImg = CreateSpriteImage(
+            workshopCard.transform,
+            "ChibiVendorSprite",
+            c1 ?? CyberOpeningAndTutorialUI.GetOperatorPortraitSprite(),
+            new Vector2(0.08f, 0.42f),
+            new Vector2(0.42f, 0.86f),
+            Color.white);
+        chibiImg.preserveAspect = true;
+        if (c1 != null && c2 != null && Application.isPlaying)
+        {
+            var anim = chibiImg.gameObject.AddComponent<PixelSpriteAnimator>();
+            anim.hideFlags = HideFlags.DontSave;
+            anim.targetImage = chibiImg;
+            anim.frames = new[] { c1, c2 };
+            anim.framesPerSecond = 4f;
+        }
 
         PixelUIKit.CreatePixelLabel(
-            avGo.transform,
-            "AvText",
-            "U-74",
-            Vector2.zero,
-            Vector2.one,
-            12,
-            PixelUIKit.Mint,
-            TextAnchor.MiddleCenter,
-            true,
-            FontStyle.Bold);
-
-        PixelUIKit.CreatePixelLabel(
-            venCard.transform,
+            workshopCard.transform,
             "VenTitle",
             "MEKANIK U-74",
-            new Vector2(0.28f, 0.55f),
-            new Vector2(0.95f, 0.90f),
-            12,
-            PixelUIKit.TextWhite,
+            new Vector2(0.43f, 0.62f),
+            new Vector2(0.92f, 0.84f),
+            17,
+            Color.white,
             TextAnchor.MiddleLeft,
-            false,
-            FontStyle.Bold);
+            false);
 
         PixelUIKit.CreatePixelLabel(
-            venCard.transform,
+            workshopCard.transform,
             "VenSub",
-            "TOKO SAFE ZONE",
-            new Vector2(0.28f, 0.28f),
-            new Vector2(0.95f, 0.55f),
-            8,
-            PixelUIKit.Mint,
+            "SAFE ZONE WORKSHOP",
+            new Vector2(0.43f, 0.46f),
+            new Vector2(0.92f, 0.62f),
+            12,
+            ColElectricCyan,
             TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
+            true);
 
         PixelUIKit.CreatePixelLabel(
-            venCard.transform,
-            "VenId",
-            "Siap pasang upgrade",
-            new Vector2(0.28f, 0.05f),
-            new Vector2(0.95f, 0.28f),
-            8,
-            PixelUIKit.TextDim,
+            workshopCard.transform,
+            "VenNote",
+            "Pasang modul hardware sebelum misi berikutnya.",
+            new Vector2(0.10f, 0.14f),
+            new Vector2(0.90f, 0.40f),
+            13,
+            new Color(0.84f, 0.94f, 1f, 0.95f),
             TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
+            true);
 
-        // 2. Vendor Transmission Feed
-        var transCard = new GameObject("VendorTransCard", typeof(RectTransform), typeof(Image));
-        transCard.transform.SetParent(sideGo.transform, false);
-        var transRt = transCard.GetComponent<RectTransform>();
-        transRt.anchorMin = new Vector2(0.05f, 0.60f);
-        transRt.anchorMax = new Vector2(0.95f, 0.79f);
-        transRt.offsetMin = Vector2.zero; transRt.offsetMax = Vector2.zero;
-        var transImg = transCard.GetComponent<Image>();
-        transImg.sprite = PixelUIKit.GetSteppedSprite("ven_trans_bg", 48, 24, new Color32(10, 20, 36, 240), PixelUIKit.BorderSlate, new Color32(0, 0, 0, 0), 2);
-        transImg.type = Image.Type.Sliced;
+        // Mid Chassis Telemetry Plate
+        var telemBox = CreateRectPanel(
+            parent,
+            "Sidebar_Telemetry",
+            new Vector2(0.036f, 0.255f),
+            new Vector2(0.281f, 0.585f),
+            new Color32(8, 18, 30, 240));
+        telemBox.raycastTarget = false;
+        CreateRectPanel(telemBox.transform, "LeftSlash", Vector2.zero, new Vector2(0.022f, 1f), ColElectricCyan).raycastTarget = false;
+        CreateRectPanel(telemBox.transform, "TopLine", new Vector2(0.022f, 0.97f), Vector2.one, new Color(0f, 0.85f, 1f, 0.45f)).raycastTarget = false;
 
         PixelUIKit.CreatePixelLabel(
-            transCard.transform,
-            "TransLabel",
-            "CATATAN MEKANIK",
-            new Vector2(0.06f, 0.78f),
-            new Vector2(0.94f, 0.95f),
-            8,
-            PixelUIKit.Mint,
+            telemBox.transform,
+            "TelemHdr",
+            "STATUS KURIR K-01",
+            new Vector2(0.07f, 0.81f),
+            new Vector2(0.95f, 0.95f),
+            15,
+            ColElectricCyan,
             TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Bold);
+            true);
+
+        _telemTierText = PixelUIKit.CreatePixelLabel(telemBox.transform, "TelemTier", "SENJATA:   MK-1", new Vector2(0.07f, 0.65f), new Vector2(0.95f, 0.80f), 15, Color.white, TextAnchor.MiddleLeft, true);
+        _telemDmgText = PixelUIKit.CreatePixelLabel(telemBox.transform, "TelemDmg", "DAMAGE:    +1 DMG", new Vector2(0.07f, 0.50f), new Vector2(0.95f, 0.65f), 15, Color.white, TextAnchor.MiddleLeft, true);
+        _telemSpdText = PixelUIKit.CreatePixelLabel(telemBox.transform, "TelemSpd", "SERANG:    100%", new Vector2(0.07f, 0.35f), new Vector2(0.95f, 0.50f), 15, Color.white, TextAnchor.MiddleLeft, true);
+        _telemRunText = PixelUIKit.CreatePixelLabel(telemBox.transform, "TelemRun", "LARI:      6.00 m/s", new Vector2(0.07f, 0.20f), new Vector2(0.95f, 0.35f), 15, Color.white, TextAnchor.MiddleLeft, true);
+        _telemClingText = PixelUIKit.CreatePixelLabel(telemBox.transform, "TelemCling", "PANJAT:    0.50 dtk", new Vector2(0.07f, 0.05f), new Vector2(0.95f, 0.20f), 15, Color.white, TextAnchor.MiddleLeft, true);
+
+        // Bottom DataBits Wallet Ribbon (Info_2)
+        var walletCard = CreateSpriteImage(
+            parent,
+            "Sidebar_Wallet_Info_2",
+            _sprInfo2,
+            new Vector2(0.032f, 0.095f),
+            new Vector2(0.285f, 0.235f),
+            Color.white);
+        walletCard.preserveAspect = false;
+        if (_sprInfo2 == null) walletCard.color = Color.white;
+        AttachEdgeWave(walletCard.gameObject, ampY: 2.0f, ampX: 1.2f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 2.3f);
 
         PixelUIKit.CreatePixelLabel(
-            transCard.transform,
-            "TransBody",
-            "Pilih upgrade untuk memperkuat senjata dan gerakmu sebelum keluar Safe Zone.",
-            new Vector2(0.06f, 0.05f),
-            new Vector2(0.94f, 0.75f),
-            8,
-            PixelUIKit.TextMuted,
-            TextAnchor.UpperLeft,
-            true,
-            FontStyle.Normal);
-
-        // 3. Courier Chassis Telemetry Card
-        var telemCard = new GameObject("CourierTelemCard", typeof(RectTransform), typeof(Image));
-        telemCard.transform.SetParent(sideGo.transform, false);
-        var telemRt = telemCard.GetComponent<RectTransform>();
-        telemRt.anchorMin = new Vector2(0.05f, 0.21f);
-        telemRt.anchorMax = new Vector2(0.95f, 0.58f);
-        telemRt.offsetMin = Vector2.zero; telemRt.offsetMax = Vector2.zero;
-        var telemImg = telemCard.GetComponent<Image>();
-        telemImg.sprite = PixelUIKit.GetSteppedSprite("ven_telem_bg", 48, 24, new Color32(7, 16, 28, 240), PixelUIKit.BorderSlate, new Color32(0, 0, 0, 0), 2);
-        telemImg.type = Image.Type.Sliced;
-
-        PixelUIKit.CreatePixelLabel(
-            telemCard.transform,
-            "TelemHeader",
-            "STATUS KURIR",
-            new Vector2(0.06f, 0.85f),
-            new Vector2(0.94f, 0.98f),
-            8,
-            PixelUIKit.Cyan,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Bold);
-
-        _telemTierText = PixelUIKit.CreatePixelLabel(
-            telemCard.transform,
-            "TelemTier",
-            "WEAPON TIER:     MK-1 BASE",
-            new Vector2(0.06f, 0.68f),
-            new Vector2(0.94f, 0.82f),
-            9,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-
-        _telemDmgText = PixelUIKit.CreatePixelLabel(
-            telemCard.transform,
-            "TelemDmg",
-            "MELEE DAMAGE:    +0 BASE",
-            new Vector2(0.06f, 0.52f),
-            new Vector2(0.94f, 0.66f),
-            9,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-
-        _telemSpdText = PixelUIKit.CreatePixelLabel(
-            telemCard.transform,
-            "TelemSpd",
-            "ATTACK SPEED:    100% NOMINAL",
-            new Vector2(0.06f, 0.36f),
-            new Vector2(0.94f, 0.50f),
-            9,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-
-        _telemRunText = PixelUIKit.CreatePixelLabel(
-            telemCard.transform,
-            "TelemRun",
-            "RUN SPEED:       100% NOMINAL",
-            new Vector2(0.06f, 0.20f),
-            new Vector2(0.94f, 0.34f),
-            9,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-
-        _telemClingText = PixelUIKit.CreatePixelLabel(
-            telemCard.transform,
-            "TelemCling",
-            "WALL CLING:      0.50s BASE",
-            new Vector2(0.06f, 0.04f),
-            new Vector2(0.94f, 0.18f),
-            9,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-
-        // 4. Available Credits Badge at Bottom
-        var balCard = new GameObject("SideBalanceCard", typeof(RectTransform), typeof(Image));
-        balCard.transform.SetParent(sideGo.transform, false);
-        var balRt = balCard.GetComponent<RectTransform>();
-        balRt.anchorMin = new Vector2(0.05f, 0.05f);
-        balRt.anchorMax = new Vector2(0.95f, 0.18f);
-        balRt.offsetMin = Vector2.zero; balRt.offsetMax = Vector2.zero;
-        var balImg = balCard.GetComponent<Image>();
-        balImg.sprite = PixelUIKit.GetSteppedSprite("side_bal_shop", 48, 24, new Color32(6, 26, 20, 240), PixelUIKit.BorderSlate, new Color32(0, 0, 0, 0), 2);
-        balImg.type = Image.Type.Sliced;
-
-        PixelUIKit.CreatePixelLabel(
-            balCard.transform,
+            walletCard.transform,
             "BalLabel",
             "SALDO DATA BITS",
-            new Vector2(0.08f, 0.58f),
-            new Vector2(0.92f, 0.90f),
-            9,
-            PixelUIKit.Mint,
+            new Vector2(0.11f, 0.56f),
+            new Vector2(0.89f, 0.82f),
+            13,
+            ColInkDark,
             TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
+            true);
 
         _balanceText = PixelUIKit.CreatePixelLabel(
-            balCard.transform,
+            walletCard.transform,
             "BalanceValue",
-            "0 DATA BITS",
-            new Vector2(0.08f, 0.10f),
-            new Vector2(0.92f, 0.58f),
-            15,
-            PixelUIKit.Mint,
+            "500 DB",
+            new Vector2(0.11f, 0.22f),
+            new Vector2(0.89f, 0.56f),
+            24,
+            ColDarkTeal,
             TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Bold);
-    }
-
-    private void BuildMainContent(Transform parent)
-    {
-        var mainGo = new GameObject("MainContent", typeof(RectTransform));
-        mainGo.transform.SetParent(parent, false);
-        var mainRt = mainGo.GetComponent<RectTransform>();
-        mainRt.anchorMin = new Vector2(0.283f, 0f);
-        mainRt.anchorMax = new Vector2(1f, 1f);
-        mainRt.offsetMin = Vector2.zero; mainRt.offsetMax = Vector2.zero;
-
-        // Top Header
-        PixelUIKit.CreatePixelLabel(
-            mainGo.transform,
-            "ContentHeader",
-            "TOKO UPGRADE",
-            new Vector2(0.03f, 0.915f),
-            new Vector2(0.54f, 0.972f),
-            18,
-            PixelUIKit.Mint,
-            TextAnchor.MiddleLeft,
-            false,
-            FontStyle.Bold);
-
-        PixelUIKit.CreatePixelLabel(
-            mainGo.transform,
-            "ContentSub",
-            "Tingkatkan senjata & gerak  •  Klik atau tekan [1-6]",
-            new Vector2(0.03f, 0.873f),
-            new Vector2(0.54f, 0.913f),
-            10,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-
-        // Switch to Overclock Terminal Button (single-line crisp title)
-        PixelUIKit.CreateTactileButton(
-            mainGo.transform,
-            "bolt",
-            "CHIP SKILL",
-            "",
-            "TAB",
-            new Vector2(0.555f, 0.885f),
-            new Vector2(0.80f, 0.965f),
-            PixelUIKit.ButtonTheme.PrimaryCyan,
-            SwitchToOverclockTerminal);
-
-        // Close Button (wide enough so ESC stays on one crisp line)
-        PixelUIKit.CreateTactileButton(
-            mainGo.transform,
-            "back",
-            "TUTUP",
-            "",
-            "ESC",
-            new Vector2(0.815f, 0.885f),
-            new Vector2(0.97f, 0.965f),
-            PixelUIKit.ButtonTheme.SecondarySlate,
-            Close);
-
-        // Header Divider
-        var divGo = new GameObject("ContentSep", typeof(RectTransform), typeof(Image));
-        divGo.transform.SetParent(mainGo.transform, false);
-        var divRt = divGo.GetComponent<RectTransform>();
-        divRt.anchorMin = new Vector2(0.03f, 0.865f);
-        divRt.anchorMax = new Vector2(0.97f, 0.868f);
-        divRt.offsetMin = Vector2.zero; divRt.offsetMax = Vector2.zero;
-        var divImg = divGo.GetComponent<Image>();
-        divImg.color = PixelUIKit.BorderSlate;
-
-        // 6 Tuning Modules Grid (2 Columns x 3 Rows)
-        BuildUpgradeGrid(mainGo.transform);
-
-        // Footer Bar
-        BuildFooter(mainGo.transform);
+            false);
     }
 
     private void BuildUpgradeGrid(Transform parent)
     {
-        float[] yTops = { 0.84f, 0.58f, 0.32f };
-        float[] yBots = { 0.60f, 0.34f, 0.08f };
+        float[] yBots = { 0.630f, 0.365f, 0.100f };
+        float[] yTops = { 0.875f, 0.610f, 0.345f };
 
         int total = ShopCatalog.Entries.Length;
-
         for (int i = 0; i < total; i++)
         {
-            int col = i % 2; // 0 or 1
-            int row = i / 2; // 0, 1, 2
-
-            float xMin = col == 0 ? 0.03f : 0.515f;
-            float xMax = col == 0 ? 0.485f : 0.97f;
-            float yMin = yBots[row];
-            float yMax = yTops[row];
-
-            BuildShopCard(parent, i, new Vector2(xMin, yMin), new Vector2(xMax, yMax));
+            int col = i % 2;
+            int row = i / 2;
+            float xMin = col == 0 ? 0.305f : 0.642f;
+            float xMax = col == 0 ? 0.625f : 0.968f;
+            BuildShopCard(parent, i, new Vector2(xMin, yBots[row]), new Vector2(xMax, yTops[row]));
         }
     }
 
@@ -812,13 +865,31 @@ public class ShopUI : MonoBehaviour
         var cardGo = new GameObject("ShopCard_" + index, typeof(RectTransform), typeof(Image), typeof(Button));
         cardGo.transform.SetParent(parent, false);
         var cardRt = cardGo.GetComponent<RectTransform>();
-        cardRt.anchorMin = aMin; cardRt.anchorMax = aMax;
-        cardRt.offsetMin = Vector2.zero; cardRt.offsetMax = Vector2.zero;
+        cardRt.anchorMin = aMin;
+        cardRt.anchorMax = aMax;
+        cardRt.offsetMin = Vector2.zero;
+        cardRt.offsetMax = Vector2.zero;
 
         var bgImg = cardGo.GetComponent<Image>();
-        var normalSpr = PixelUIKit.GetSteppedSprite("card_mod_" + index, 48, 48, new Color32(12, 22, 38, 245), PixelUIKit.BorderSlate, new Color32(6, 12, 22, 255), 3);
-        bgImg.sprite = normalSpr;
-        bgImg.type = Image.Type.Sliced;
+        bgImg.sprite = _sprCardNormal
+                       ?? PixelUIKit.GetSteppedSprite("shop_card_fb_" + index, 48, 48, new Color32(10, 22, 34, 245), ColElectricCyan, Color.black, 3);
+        bgImg.preserveAspect = false;
+        bgImg.color = Color.white;
+        bgImg.raycastTarget = true;
+
+        var wave = cardGo.AddComponent<UIWaterWaveEffect>();
+        wave.edgeOnly = true;
+        wave.segmentsX = 24;
+        wave.segmentsY = 8;
+        wave.amplitudeY = 2.0f;
+        wave.amplitudeX = 1.2f;
+        wave.frequencyX = 14f;
+        wave.frequencyY = 6.5f;
+        wave.waveSpeed = 2.4f;
+        wave.phaseOffset = index * 0.8f;
+        wave.topEdgeStart = 0.80f;
+        wave.bottomEdgeEnd = 0.20f;
+        wave.sideEdgeWidth = 0.05f;
 
         var btn = cardGo.GetComponent<Button>();
         btn.transition = Selectable.Transition.None;
@@ -827,211 +898,138 @@ public class ShopUI : MonoBehaviour
         btn.onClick.AddListener(() => TryBuy(captured));
         _buttons.Add(btn);
 
-        var contentGo = new GameObject("Content", typeof(RectTransform));
-        contentGo.transform.SetParent(cardGo.transform, false);
-        var contentRt = contentGo.GetComponent<RectTransform>();
-        contentRt.anchorMin = Vector2.zero; contentRt.anchorMax = Vector2.one;
-        contentRt.offsetMin = Vector2.zero; contentRt.offsetMax = Vector2.zero;
+        Color themeColor = index < ShopColors.Length ? ShopColors[index] : ColNeonMint;
 
-        Color themeColor = index < ShopColors.Length ? ShopColors[index] : PixelUIKit.Mint;
-
-        // Top Accent Stripe
-        var topStripe = new GameObject("TopStripe", typeof(RectTransform), typeof(Image));
-        topStripe.transform.SetParent(contentGo.transform, false);
-        var stripeRt = topStripe.GetComponent<RectTransform>();
-        stripeRt.anchorMin = new Vector2(0f, 0.97f);
-        stripeRt.anchorMax = new Vector2(1f, 1f);
-        stripeRt.offsetMin = Vector2.zero; stripeRt.offsetMax = Vector2.zero;
-        var stripeImg = topStripe.GetComponent<Image>();
-        stripeImg.color = themeColor;
-        stripeImg.raycastTarget = false;
-
-        // Keycap Badge [1..6]
-        var keycapGo = new GameObject("Keycap", typeof(RectTransform), typeof(Image));
-        keycapGo.transform.SetParent(contentGo.transform, false);
-        var keycapRt = keycapGo.GetComponent<RectTransform>();
-        keycapRt.anchorMin = new Vector2(0.03f, 0.68f);
-        keycapRt.anchorMax = new Vector2(0.12f, 0.90f);
-        keycapRt.offsetMin = Vector2.zero; keycapRt.offsetMax = Vector2.zero;
-        var keycapImg = keycapGo.GetComponent<Image>();
-        keycapImg.color = new Color(0.04f, 0.08f, 0.16f, 0.95f);
+        // Keycap [1..6] inside top-left safe interior
+        var keycapImg = CreateRectPanel(cardGo.transform, "Keycap", new Vector2(0.055f, 0.68f), new Vector2(0.135f, 0.88f), ColDarkTeal);
         keycapImg.raycastTarget = false;
+        PixelUIKit.CreatePixelLabel(keycapImg.transform, "KeyText", (index + 1).ToString(), Vector2.zero, Vector2.one, 15, themeColor, TextAnchor.MiddleCenter, true);
 
-        PixelUIKit.CreatePixelLabel(
-            keycapGo.transform,
-            "KeyText",
-            (index + 1).ToString(),
-            Vector2.zero,
-            Vector2.one,
-            11,
-            themeColor,
-            TextAnchor.MiddleCenter,
-            true,
-            FontStyle.Bold);
-
-        // Title Label
         string titleStr = index < ShopTitles.Length ? ShopTitles[index] : entry.Label.ToUpperInvariant();
-        var titleText = PixelUIKit.CreatePixelLabel(
-            contentGo.transform,
-            "Title",
-            titleStr,
-            new Vector2(0.14f, 0.68f),
-            new Vector2(0.70f, 0.92f),
-            12,
-            PixelUIKit.TextWhite,
-            TextAnchor.MiddleLeft,
-            false,
-            FontStyle.Bold);
-        _titleTexts.Add(titleText);
+        var titleTxt = PixelUIKit.CreatePixelLabel(cardGo.transform, "Title", titleStr, new Vector2(0.155f, 0.65f), new Vector2(0.685f, 0.89f), 19, Color.white, TextAnchor.MiddleLeft, false);
 
-        // Category Tag
         string catStr = index < ShopCategories.Length ? ShopCategories[index] : "HARDWARE TUNING";
-        PixelUIKit.CreatePixelLabel(
-            contentGo.transform,
-            "Category",
-            catStr,
-            new Vector2(0.14f, 0.54f),
-            new Vector2(0.70f, 0.68f),
-            8,
-            PixelUIKit.TextDim,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
+        var catTxt = PixelUIKit.CreatePixelLabel(cardGo.transform, "Category", catStr, new Vector2(0.155f, 0.51f), new Vector2(0.685f, 0.65f), 12, new Color(0.55f, 0.72f, 0.85f, 0.9f), TextAnchor.MiddleLeft, true);
 
-        // Description / Effect
-        var descText = PixelUIKit.CreatePixelLabel(
-            contentGo.transform,
-            "Desc",
-            entry.Effect,
-            new Vector2(0.04f, 0.38f),
-            new Vector2(0.70f, 0.54f),
-            8,
-            PixelUIKit.TextMuted,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-        _descTexts.Add(descText);
+        var descTxt = PixelUIKit.CreatePixelLabel(cardGo.transform, "Desc", entry.Effect, new Vector2(0.055f, 0.36f), new Vector2(0.685f, 0.52f), 13, new Color(0.75f, 0.85f, 0.95f, 0.95f), TextAnchor.MiddleLeft, true);
 
-        // Stat Delta Preview Pill
-        var pillGo = new GameObject("StatPill", typeof(RectTransform), typeof(Image));
-        pillGo.transform.SetParent(contentGo.transform, false);
-        var pillRt = pillGo.GetComponent<RectTransform>();
-        pillRt.anchorMin = new Vector2(0.04f, 0.18f);
-        pillRt.anchorMax = new Vector2(0.68f, 0.36f);
-        pillRt.offsetMin = Vector2.zero; pillRt.offsetMax = Vector2.zero;
-        var pillImg = pillGo.GetComponent<Image>();
-        pillImg.color = new Color(0.05f, 0.10f, 0.18f, 0.95f);
-        pillImg.raycastTarget = false;
+        var statTxt = PixelUIKit.CreatePixelLabel(cardGo.transform, "StatDelta", GetStatDeltaPreview(index, 0, _wallet.GetMaxLevel(index)), new Vector2(0.055f, 0.20f), new Vector2(0.685f, 0.36f), 13, themeColor, TextAnchor.MiddleLeft, true);
 
-        var pillText = PixelUIKit.CreatePixelLabel(
-            pillGo.transform,
-            "PillText",
-            GetStatDeltaPreview(index, 0, _wallet.GetMaxLevel(index)),
-            new Vector2(0.04f, 0f),
-            new Vector2(0.96f, 1f),
-            8,
-            themeColor,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Normal);
-        _statPillTexts.Add(pillText);
+        var levelTxt = PixelUIKit.CreatePixelLabel(cardGo.transform, "LevelPips", $"TIER 0/{_wallet.GetMaxLevel(index)}  [□□]", new Vector2(0.055f, 0.08f), new Vector2(0.685f, 0.21f), 14, themeColor, TextAnchor.MiddleLeft, true);
 
-        // Tier Pips Label
-        var levelText = PixelUIKit.CreatePixelLabel(
-            contentGo.transform,
-            "LevelPips",
-            $"TIER 0/{_wallet.GetMaxLevel(index)}  [□□]",
-            new Vector2(0.04f, 0.04f),
-            new Vector2(0.68f, 0.18f),
-            8,
-            themeColor,
-            TextAnchor.MiddleLeft,
-            true,
-            FontStyle.Bold);
-        _levelTexts.Add(levelText);
+        // Right Slanted Jagged Price Chip (Shop_PriceTag_*)
+        var priceImg = CreateSpriteImage(
+            cardGo.transform,
+            "PriceBadge",
+            _sprPriceAfford,
+            new Vector2(0.698f, 0.16f),
+            new Vector2(0.952f, 0.84f),
+            Color.white);
+        priceImg.preserveAspect = false;
+        priceImg.raycastTarget = true;
+        var priceBtn = priceImg.gameObject.AddComponent<Button>();
+        priceBtn.transition = Selectable.Transition.None;
+        priceBtn.targetGraphic = priceImg;
+        priceBtn.onClick.AddListener(() => TryBuy(captured));
 
-        // Buy Button / Price Tag on Right (directly clickable!)
-        var priceBadgeGo = new GameObject("PriceBadge", typeof(RectTransform), typeof(Image), typeof(Button));
-        priceBadgeGo.transform.SetParent(contentGo.transform, false);
-        var priceBadgeRt = priceBadgeGo.GetComponent<RectTransform>();
-        priceBadgeRt.anchorMin = new Vector2(0.72f, 0.18f);
-        priceBadgeRt.anchorMax = new Vector2(0.97f, 0.82f);
-        priceBadgeRt.offsetMin = Vector2.zero; priceBadgeRt.offsetMax = Vector2.zero;
-        var priceBadgeImg = priceBadgeGo.GetComponent<Image>();
-        priceBadgeImg.sprite = PixelUIKit.GetSteppedSprite("price_badge_shop_" + index, 40, 24, new Color32(10, 24, 28, 240), PixelUIKit.BorderSlate, new Color32(0, 0, 0, 0), 2);
-        priceBadgeImg.type = Image.Type.Sliced;
-        var priceBadgeBtn = priceBadgeGo.GetComponent<Button>();
-        priceBadgeBtn.transition = Selectable.Transition.None;
-        priceBadgeBtn.targetGraphic = priceBadgeImg;
-        priceBadgeBtn.onClick.AddListener(() => TryBuy(captured));
-        _priceBadges.Add(priceBadgeImg);
+        var priceTxt = PixelUIKit.CreatePixelLabel(priceImg.transform, "PriceText", "0 DB", new Vector2(0.08f, 0.38f), new Vector2(0.92f, 0.86f), 20, ColInkDark, TextAnchor.MiddleCenter, false);
+        var actionTxt = PixelUIKit.CreatePixelLabel(priceImg.transform, "ActionLabel", "BELI >>", new Vector2(0.08f, 0.12f), new Vector2(0.92f, 0.38f), 12, ColDarkTeal, TextAnchor.MiddleCenter, true);
 
-        var priceText = PixelUIKit.CreatePixelLabel(
-            priceBadgeGo.transform,
-            "PriceText",
-            "0 DB",
-            new Vector2(0f, 0.35f),
-            new Vector2(1f, 0.90f),
-            12,
-            PixelUIKit.Mint,
-            TextAnchor.MiddleCenter,
-            true,
-            FontStyle.Bold);
-        _priceTexts.Add(priceText);
+        var trigger = cardGo.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ => SelectCard(captured, playSound: true));
+        trigger.triggers.Add(enter);
 
-        PixelUIKit.CreatePixelLabel(
-            priceBadgeGo.transform,
-            "ActionLabel",
-            "BELI",
-            new Vector2(0f, 0.10f),
-            new Vector2(1f, 0.35f),
-            8,
-            PixelUIKit.TextDim,
-            TextAnchor.MiddleCenter,
-            true,
-            FontStyle.Normal);
-
-        // Tactile Component for press offset & sound
-        if (Application.isPlaying)
+        _cards.Add(new ShopCardEntry
         {
-            var tactile = cardGo.AddComponent<TactilePixelButton>();
-            tactile.hideFlags = HideFlags.DontSave;
-            tactile.bgImage = bgImg;
-            tactile.contentRt = contentRt;
-            tactile.normalSprite = normalSpr;
-            tactile.hoverSprite = PixelUIKit.GetSteppedSprite("card_mod_h_" + index, 48, 48, new Color32(18, 36, 52, 250), themeColor, new Color32(8, 20, 30, 255), 3);
-            tactile.pressedSprite = PixelUIKit.GetSteppedSprite("card_mod_p_" + index, 48, 48, new Color32(8, 18, 26, 255), themeColor, new Color32(4, 10, 16, 255), 3);
-            tactile.titleText = titleText;
-            tactile.subText = levelText;
-            tactile.normalTitleColor = PixelUIKit.TextWhite;
-            tactile.hoverTitleColor = themeColor;
-            tactile.pressedTitleColor = PixelUIKit.Mint;
-        }
+            Index = index,
+            Rt = cardRt,
+            BgImg = bgImg,
+            TitleTxt = titleTxt,
+            CategoryTxt = catTxt,
+            DescTxt = descTxt,
+            StatTxt = statTxt,
+            LevelTxt = levelTxt,
+            PriceBadgeImg = priceImg,
+            PriceTxt = priceTxt,
+            ActionTxt = actionTxt,
+            Wave = wave,
+            ThemeColor = themeColor
+        });
     }
 
     private void BuildFooter(Transform parent)
     {
-        var footerGo = new GameObject("FooterBar", typeof(RectTransform), typeof(Image));
-        footerGo.transform.SetParent(parent, false);
-        var footerRt = footerGo.GetComponent<RectTransform>();
-        footerRt.anchorMin = new Vector2(0.03f, 0.015f);
-        footerRt.anchorMax = new Vector2(0.97f, 0.065f);
-        footerRt.offsetMin = Vector2.zero; footerRt.offsetMax = Vector2.zero;
-        var footerImg = footerGo.GetComponent<Image>();
-        footerImg.sprite = PixelUIKit.GetSteppedSprite("footer_strip_shop", 32, 24, new Color32(10, 16, 28, 230), PixelUIKit.BorderSlate, new Color32(0, 0, 0, 0), 2);
-        footerImg.type = Image.Type.Sliced;
+        var footerImg = CreateSpriteImage(
+            parent,
+            "ShopFooter",
+            _sprFooter,
+            new Vector2(0.025f, 0.020f),
+            new Vector2(0.975f, 0.072f),
+            Color.white);
+        footerImg.preserveAspect = false;
+        if (_sprFooter == null) footerImg.color = new Color32(14, 14, 14, 240);
+
+        PixelUIKit.CreatePixelLabel(
+            footerImg.transform,
+            "FooterLeft",
+            "CARRY IT OUT  //  WORKSHOP",
+            new Vector2(0.015f, 0.12f),
+            new Vector2(0.32f, 0.90f),
+            14,
+            Color.white,
+            TextAnchor.MiddleLeft,
+            false);
 
         _footerHint = PixelUIKit.CreatePixelLabel(
-            footerGo.transform,
+            footerImg.transform,
             "FooterHint",
-            "[1-6] Beli Upgrade  •  [TAB] Chip Skill  •  [ESC] Tutup",
-            Vector2.zero,
-            Vector2.one,
-            10,
-            PixelUIKit.TextDim,
-            TextAnchor.MiddleCenter,
-            true,
-            FontStyle.Bold);
+            "[1-6 / KLIK] BELI  •  [WASD] PILIH  •  [TAB] CHIP SKILL  •  [ESC] TUTUP",
+            new Vector2(0.36f, 0.08f),
+            new Vector2(0.985f, 0.86f),
+            13,
+            Color.white,
+            TextAnchor.MiddleRight,
+            true);
+    }
+
+    private static void AttachEdgeWave(GameObject go, float ampY, float ampX, float topStart, float botEnd, float sideW, float phase)
+    {
+        var wave = go.AddComponent<UIWaterWaveEffect>();
+        wave.edgeOnly = true;
+        wave.segmentsX = 24;
+        wave.segmentsY = 6;
+        wave.amplitudeY = ampY;
+        wave.amplitudeX = ampX;
+        wave.frequencyX = 14f;
+        wave.frequencyY = 6.5f;
+        wave.waveSpeed = 2.3f;
+        wave.phaseOffset = phase;
+        wave.topEdgeStart = topStart;
+        wave.bottomEdgeEnd = botEnd;
+        wave.sideEdgeWidth = sideW;
+    }
+
+    private static Image CreateRectPanel(Transform parent, string name, Vector2 aMin, Vector2 aMax, Color color)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = aMin;
+        rt.anchorMax = aMax;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        var img = go.GetComponent<Image>();
+        img.color = color;
+        return img;
+    }
+
+    private static Image CreateSpriteImage(Transform parent, string name, Sprite sprite, Vector2 aMin, Vector2 aMax, Color tint)
+    {
+        var img = CreateRectPanel(parent, name, aMin, aMax, tint);
+        img.sprite = sprite;
+        img.raycastTarget = false;
+        return img;
     }
 
     public int GetLevel(int upgradeIndex) => _wallet.GetLevel(upgradeIndex);
@@ -1045,12 +1043,12 @@ public class ShopUI : MonoBehaviour
     {
         private static readonly int[] MaxLevels = { 2, 5, 2, 3, 3, 3 };
         private static readonly int[][] Costs = {
-            new[] { 100, 250 },                       // 0: Wall Cling
-            new[] { 150, 300, 500, 750, 1000 },       // 1: Weapon Damage
-            new[] { 200, 450 },                       // 2: Weapon Level
-            new[] { 120, 250, 450 },                  // 3: Weapon Range
-            new[] { 150, 300, 500 },                  // 4: Attack Speed
-            new[] { 150, 300, 500 }                   // 5: Run Speed
+            new[] { 100, 250 },
+            new[] { 150, 300, 500, 750, 1000 },
+            new[] { 200, 450 },
+            new[] { 120, 250, 450 },
+            new[] { 150, 300, 500 },
+            new[] { 150, 300, 500 }
         };
 
         public int GetLevel(int upgradeIndex)

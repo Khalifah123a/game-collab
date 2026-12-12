@@ -37,7 +37,9 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
     private Vector3 _baseScale = Vector3.one;
     private Vector2 _squash = Vector2.one;
     private SpriteRenderer _slashTelegraph;
-    private static Sprite _telegraphSprite;
+    private bool _parryGlintFired;
+    private float _attackLungeSpeed;
+    private float _afterimageTimer;
 
     private static Sprite[] SliceFrames(Sprite[] source, int start, int count)
     {
@@ -47,18 +49,6 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
         var arr = new Sprite[len];
         for (int i = 0; i < len; i++) arr[i] = source[s + i];
         return arr;
-    }
-
-    private static Sprite GetTelegraphSprite()
-    {
-        if (_telegraphSprite == null)
-        {
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            tex.SetPixels(new[] { Color.white, Color.white, Color.white, Color.white });
-            tex.Apply();
-            _telegraphSprite = Sprite.Create(tex, new Rect(0, 0, 2, 2), new Vector2(0.5f, 0.5f), 2f);
-        }
-        return _telegraphSprite;
     }
 
     private float ResolveHalfHeight()
@@ -137,9 +127,9 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
         telegraphGo.transform.SetParent(transform, false);
         telegraphGo.transform.localPosition = new Vector3(0.85f, 0.05f, 0f);
         _slashTelegraph = telegraphGo.AddComponent<SpriteRenderer>();
-        _slashTelegraph.sprite = GetTelegraphSprite();
+        _slashTelegraph.sprite = CombatAttackFeel.GetJaggedHazardSprite();
         _slashTelegraph.sortingOrder = 12;
-        _slashTelegraph.color = new Color(1f, 0.85f, 0.15f, 0.55f);
+        _slashTelegraph.color = new Color(1f, 0.85f, 0.15f, 0.65f);
         telegraphGo.SetActive(false);
         DynamicContactShadow.Attach(gameObject, new Vector2(0.95f, 0.22f), 5.5f, 0.40f, 0.25f);
     }
@@ -397,10 +387,34 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
             }
         }
         // Safe Zone drops the telegraph mid-swing as well as blocking a fresh one.
-        if (safe && (currentState == State.Windup || currentState == State.Attack)) { currentState = State.Patrol; hit = false; }
-        if (currentState == State.Windup && timer <= 0) { currentState = State.Attack; timer = 0.18f; hit = false; }
+        if (safe && (currentState == State.Windup || currentState == State.Attack)) { currentState = State.Patrol; hit = false; _parryGlintFired = false; }
+        if (currentState == State.Windup)
+        {
+            if (!_parryGlintFired && timer <= 0.13f)
+            {
+                _parryGlintFired = true;
+                CombatAttackFeel.SpawnParryGlint(eyePos + new Vector2(lockedDirection * 0.40f, 0.25f), new Color(1f, 0.88f, 0.22f, 1f), 1.15f);
+            }
+            if (timer <= 0f)
+            {
+                currentState = State.Attack;
+                timer = 0.20f;
+                hit = false;
+                _attackLungeSpeed = 6.8f;
+                _afterimageTimer = 0f;
+                CombatAttackFeel.SpawnSlashWave(eyePos + new Vector2(lockedDirection * 0.85f, 0.05f), lockedDirection, new Color(1f, 0.22f, 0.32f, 0.95f), 1.15f, isBite: false);
+                JuiceManager.SpawnDustPuff(transform.position + new Vector3(-lockedDirection * 0.3f, 0.08f, 0f));
+                AudioManager.Play("sfx_attack", 0.65f, 0.88f);
+            }
+        }
         else if (currentState == State.Attack)
         {
+            _afterimageTimer -= Time.fixedDeltaTime;
+            if (_afterimageTimer <= 0f)
+            {
+                _afterimageTimer = 0.06f;
+                CombatAttackFeel.SpawnAfterimage(sprite, new Color(1f, 0.28f, 0.38f, 0.45f), 0.14f);
+            }
             if (!hit && delta.x * lockedDirection >= -0.35f && Mathf.Abs(delta.x) < 1.85f && Mathf.Abs(delta.y) < 1.3f)
             {
                 hit = true;
@@ -408,6 +422,9 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
                 if (combat != null && combat.IsParrying)
                 {
                     combat.OnParrySuccess(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                    CombatAttackFeel.SpawnParryGlint(eyePos + new Vector2(lockedDirection * 0.4f, 0.15f), new Color(0f, 0.94f, 1f, 1f), 1.45f, playSound: false);
+                    JuiceManager.SpawnHitRing(eyePos, new Color(0f, 0.94f, 1f, 0.9f), 0.25f, 1.5f, 0.20f);
+                    JuiceManager.Shake(0.28f);
                     currentState = State.Stunned;
                     timer = 0.65f;
                     body.linearVelocity = new Vector2(-lockedDirection * 3.8f, 1.4f);
@@ -418,6 +435,10 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
                 else if (!player.IsInvulnerable)
                 {
                     player.TakeDamage(damageAmount, PlayerHealth.DamageType.TTLDamage);
+                    JuiceManager.Hitstop(0.035f);
+                    JuiceManager.Shake(0.20f);
+                    JuiceManager.SpawnImpactSparks(playerCenter, new Color(1f, 0.28f, 0.38f, 1f), lockedDirection);
+                    _squash = new Vector2(0.84f, 1.18f);
                     var pc = player.GetComponent<PlayerController>();
                     if (pc != null) pc.Knockback(new Vector2(lockedDirection, 0));
                 }
@@ -442,17 +463,26 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
                 lockedDirection = delta.x >= 0f ? 1f : -1f;
                 direction = lockedDirection;
                 timer = 0.36f;
+                _parryGlintFired = false;
                 JuiceManager.SpawnHitSlashCross(eyePos + new Vector2(lockedDirection * 0.2f, 0.1f), 25f, new Color(1f, 0.85f, 0.25f, 1f), 0.85f);
+                AudioManager.Play("sfx_attack", 0.30f, 0.66f);
             }
         }
 
         float groundCheckDist = Mathf.Max(1.8f, halfHeight + 1.5f);
         float velocity = 0f;
-        if (currentState == State.Attack && !stationary)
+        if (currentState == State.Windup && !stationary)
+        {
+            float backDir = -(lockedDirection == 0f ? direction : lockedDirection);
+            bool canCoilBack = !IsWallAhead(backDir) && HasGroundAt(body.position + new Vector2(backDir * 0.45f, 0.25f), groundCheckDist);
+            if (canCoilBack && timer > 0.14f) velocity = backDir * 0.75f;
+        }
+        else if (currentState == State.Attack && !stationary)
         {
             float lungeDir = lockedDirection == 0f ? direction : lockedDirection;
             bool canLunge = !IsWallAhead(lungeDir) && HasGroundAt(body.position + new Vector2(lungeDir * 0.55f, 0.25f), groundCheckDist);
-            if (canLunge) velocity = lungeDir * 2.8f;
+            _attackLungeSpeed = Mathf.MoveTowards(_attackLungeSpeed, 0f, 34f * Time.fixedDeltaTime);
+            if (canLunge) velocity = lungeDir * Mathf.Max(1.2f, _attackLungeSpeed);
         }
         else if (currentState == State.Patrol || currentState == State.Chase)
         {
@@ -571,8 +601,8 @@ public class Enemy_Patrol : MonoBehaviour, IEnemyDamageable
         }
 
         Vector2 targetSquash = currentState == State.Windup
-            ? new Vector2(0.86f, 1.16f)
-            : (currentState == State.Attack ? new Vector2(1.20f, 0.86f) : Vector2.one);
+            ? new Vector2(0.80f, 1.24f)
+            : (currentState == State.Attack ? new Vector2(1.28f, 0.80f) : Vector2.one);
         _squash = Vector2.Lerp(_squash, targetSquash, 16f * Time.fixedDeltaTime);
         transform.localScale = new Vector3(_baseScale.x * _squash.x, _baseScale.y * _squash.y, _baseScale.z);
     }

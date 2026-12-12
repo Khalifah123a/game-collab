@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
@@ -286,8 +287,8 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
         _prologueSubheadText.text = slide.Headline.Subtitle;
         _prologueSubheadText.color = slide.AccentColor;
         _prologueSpeakerText.text = slide.Speaker;
-        _prologueSpeakerText.color = slide.AccentColor;
-        _slideCardBorder.color = new Color(slide.AccentColor.r, slide.AccentColor.g, slide.AccentColor.b, 0.90f);
+        _prologueSpeakerText.color = new Color32(0, 22, 34, 255); // Dark ink on stark-white Info_2 nameplate
+        _slideCardBorder.color = new Color(slide.AccentColor.r, slide.AccentColor.g, slide.AccentColor.b, 0.95f);
 
         _currentFullSlideText = slide.Body;
         _typedChars = 0;
@@ -845,80 +846,97 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
         BuildInteractiveTutorialUI();
     }
 
+    private static readonly Color ColInkDark = new Color32(0, 22, 34, 255);
+    private static readonly Color ColDarkTeal = new Color32(0, 47, 64, 255);
+    private static readonly Color ColElectricCyan = new Color32(0, 217, 255, 255);
+    private static readonly Color ColCrimsonPink = new Color32(255, 0, 66, 255);
+
     private void BuildPrologueUI()
     {
+        Sprite sprDialogBox = Resources.Load<Sprite>("UI_UX/Dialogue/Dialog_Box");
+        Sprite sprInfo1 = Resources.Load<Sprite>("UI_UX/MainMenu/Info_1");
+        Sprite sprInfo2 = Resources.Load<Sprite>("UI_UX/MainMenu/Info_2");
+        Sprite sprBtn3 = Resources.Load<Sprite>("UI_UX/MainMenu/Button_3");
+        Sprite sprBtn3Hover = Resources.Load<Sprite>("UI_UX/MainMenu/Button_3_Hover");
+        Sprite sprFooter = Resources.Load<Sprite>("UI_UX/MainMenu/Footer");
+        Sprite sprDisc = Resources.Load<Sprite>("UI_UX/MainMenu/Spinning_Disc");
+
         _prologueRoot = new GameObject("Prologue_Root", typeof(RectTransform));
         _prologueRoot.transform.SetParent(transform, false);
         StretchFull(_prologueRoot.GetComponent<RectTransform>());
 
-        // Semi-transparent cinematic backdrop (alpha 0.18f) so the live 2D Safe Zone & Player Animation are clearly visible!
-        var backdrop = CreatePanel(_prologueRoot.transform, "Backdrop", Vector2.zero, Vector2.one, new Color(0.015f, 0.03f, 0.065f, 0.18f));
+        // Semi-transparent cinematic backdrop (alpha 0.22f) so the live 2D Safe Zone & Player Animation shine cleanly!
+        var backdrop = CreatePanel(_prologueRoot.transform, "Backdrop", Vector2.zero, Vector2.one, new Color(0.01f, 0.025f, 0.055f, 0.22f));
         backdrop.raycastTarget = true;
         var backdropBtn = backdrop.gameObject.AddComponent<Button>();
         backdropBtn.transition = Selectable.Transition.None;
         backdropBtn.onClick.AddListener(AdvanceOrSkipPrologueSlide);
 
-        // Top Cinema Letterbox Bar
-        CreatePanel(_prologueRoot.transform, "TopLetterbox", new Vector2(0f, 0.91f), Vector2.one, new Color(0.01f, 0.015f, 0.035f, 0.96f));
-        CreatePanel(_prologueRoot.transform, "TopAccentLine", new Vector2(0f, 0.907f), new Vector2(1f, 0.91f), PixelUIKit.Cyan);
+        // Top Cinema Letterbox with Footer crimson/obsidian trim
+        CreatePanel(_prologueRoot.transform, "TopLetterbox", new Vector2(0f, 0.915f), Vector2.one, new Color(0.01f, 0.015f, 0.030f, 0.96f));
+        if (sprFooter != null)
+        {
+            var topTrim = CreateSpritePanel(_prologueRoot.transform, "TopFooterTrim", sprFooter, new Vector2(0f, 0.900f), new Vector2(1f, 0.920f), Color.white);
+            topTrim.preserveAspect = false;
+        }
+        else
+        {
+            CreatePanel(_prologueRoot.transform, "TopAccentLine", new Vector2(0f, 0.912f), new Vector2(1f, 0.915f), ColElectricCyan);
+        }
 
         PixelUIKit.CreatePixelLabel(
             _prologueRoot.transform,
             "TelemetryHeader",
-            "PROLOG — TAHUN 2099",
-            new Vector2(0.04f, 0.92f),
-            new Vector2(0.70f, 0.985f),
-            16,
-            PixelUIKit.Cyan,
+            "PROLOG // ARSIP KURIR K-01 — 2099",
+            new Vector2(0.035f, 0.924f),
+            new Vector2(0.65f, 0.985f),
+            18,
+            ColElectricCyan,
             TextAnchor.MiddleLeft,
             true);
 
-        // Skip Opening Button in Top-Right
-        PixelUIKit.CreateTactileButton(
+        // Top-Right Hand-Inked Skip Button (Button_3 / Button_3_Hover)
+        BuildHandInkedSkipButton(
             _prologueRoot.transform,
-            "play",
-            "LEWATI",
-            "Langsung latihan",
-            "TAB",
-            new Vector2(0.76f, 0.92f),
-            new Vector2(0.96f, 0.985f),
-            PixelUIKit.ButtonTheme.SecondarySlate,
+            "PrologueSkipBtn",
+            sprBtn3,
+            sprBtn3Hover,
+            "LEWATI [TAB]",
+            new Vector2(0.79f, 0.922f),
+            new Vector2(0.965f, 0.988f),
             SkipCurrentMode);
 
-        // Top-Center Persona 3 Reload Chapter Banner (0.14..0.86 X, 0.70..0.89 Y)
-        // Leaves Y = 0.36..0.70 completely clear so the player sees Unit K-01 animating live in the Safe Zone!
-        var theaterCard = PixelUIKit.CreateSteppedPanel(
+        // Top-Center Hand-Inked Chapter Banner (Info_1 jagged teal frame — leaves center live 2D stage crystal clear)
+        var theaterCard = CreateSpritePanel(
             _prologueRoot.transform,
             "TheaterViewportCard",
-            new Vector2(0.14f, 0.70f),
-            new Vector2(0.86f, 0.89f),
-            new Color32(8, 16, 30, 240),
-            new Color32(0, 240, 255, 255),
-            new Color32(6, 10, 18, 255),
-            4);
-        theaterCard.gameObject.AddComponent<RectMask2D>();
-        _slideCardBorder = theaterCard;
+            sprInfo1,
+            new Vector2(0.145f, 0.695f),
+            new Vector2(0.855f, 0.892f),
+            Color.white);
+        if (sprInfo1 == null) theaterCard.color = new Color32(8, 22, 34, 242);
+        theaterCard.preserveAspect = false;
+        AttachEdgeWave(theaterCard.gameObject, ampY: 2.0f, ampX: 1.2f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 0.4f);
 
-        // Animated horizontal scanline sweep inside chapter banner
-        var scanline = CreatePanel(theaterCard.transform, "HoloScanline", new Vector2(0f, 0.5f), new Vector2(1f, 0.54f), new Color(0f, 0.95f, 1f, 0.14f));
+        // Dedicated inner masked container so scanline stays clipped while Info_1 jagged borders wave freely
+        var scanArea = CreatePanel(theaterCard.transform, "ScanAreaMask", new Vector2(0.04f, 0.14f), new Vector2(0.96f, 0.86f), new Color(0f, 0f, 0f, 0f));
+        scanArea.gameObject.AddComponent<RectMask2D>();
+        var scanline = CreatePanel(scanArea.transform, "HoloScanline", new Vector2(0f, 0.5f), new Vector2(1f, 0.56f), new Color(0f, 0.92f, 1f, 0.14f));
         _prologueScanlineRt = scanline.rectTransform;
 
+        // Neon left/bottom accent bar tinted dynamically per chapter by ShowPrologueSlide()
+        _slideCardBorder = CreatePanel(theaterCard.transform, "ChapterAccentSlash", new Vector2(0.042f, 0.16f), new Vector2(0.052f, 0.84f), ColElectricCyan);
+
         // Left visual emblem inside chapter banner
-        var emblemFrame = PixelUIKit.CreateSteppedPanel(
-            theaterCard.transform,
-            "VisualEmblemFrame",
-            new Vector2(0.03f, 0.12f),
-            new Vector2(0.20f, 0.88f),
-            new Color32(16, 28, 48, 255),
-            new Color32(35, 53, 84, 255),
-            new Color32(8, 12, 22, 255),
-            3);
+        var emblemFrame = CreatePanel(theaterCard.transform, "VisualEmblemFrame", new Vector2(0.062f, 0.16f), new Vector2(0.205f, 0.84f), new Color32(4, 18, 28, 235));
+        CreatePanel(emblemFrame.transform, "EmblemRimTop", new Vector2(0f, 0.94f), Vector2.one, ColElectricCyan);
+        CreatePanel(emblemFrame.transform, "EmblemRimBot", Vector2.zero, new Vector2(1f, 0.06f), ColCrimsonPink);
 
         var mainIconGo = new GameObject("SlideMainIcon", typeof(RectTransform), typeof(Image));
         mainIconGo.transform.SetParent(emblemFrame.transform, false);
         var mainIconRt = mainIconGo.GetComponent<RectTransform>();
-        mainIconRt.anchorMin = new Vector2(0.12f, 0.12f);
-        mainIconRt.anchorMax = new Vector2(0.88f, 0.88f);
+        mainIconRt.anchorMin = new Vector2(0.14f, 0.14f);
+        mainIconRt.anchorMax = new Vector2(0.86f, 0.86f);
         mainIconRt.offsetMin = Vector2.zero;
         mainIconRt.offsetMax = Vector2.zero;
         _slideVisualIcon = mainIconGo.GetComponent<Image>();
@@ -927,22 +945,21 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
         var secIconGo = new GameObject("SlideSecondaryIcon", typeof(RectTransform), typeof(Image));
         secIconGo.transform.SetParent(emblemFrame.transform, false);
         var secIconRt = secIconGo.GetComponent<RectTransform>();
-        secIconRt.anchorMin = new Vector2(0.70f, 0.06f);
-        secIconRt.anchorMax = new Vector2(0.95f, 0.34f);
+        secIconRt.anchorMin = new Vector2(0.68f, 0.08f);
+        secIconRt.anchorMax = new Vector2(0.94f, 0.36f);
         secIconRt.offsetMin = Vector2.zero;
         secIconRt.offsetMax = Vector2.zero;
         _slideSecondaryIcon = secIconGo.GetComponent<Image>();
         _slideSecondaryIcon.preserveAspect = true;
 
-        // Right chapter title & headline inside chapter banner
         _prologueChapterText = PixelUIKit.CreatePixelLabel(
             theaterCard.transform,
             "ChapterTag",
             "BABAK I",
-            new Vector2(0.23f, 0.72f),
-            new Vector2(0.96f, 0.90f),
+            new Vector2(0.23f, 0.69f),
+            new Vector2(0.93f, 0.86f),
             16,
-            PixelUIKit.Cyan,
+            ColElectricCyan,
             TextAnchor.MiddleLeft,
             true);
 
@@ -950,9 +967,9 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
             theaterCard.transform,
             "Headline",
             "HEADLINE",
-            new Vector2(0.23f, 0.38f),
-            new Vector2(0.96f, 0.72f),
-            28,
+            new Vector2(0.23f, 0.36f),
+            new Vector2(0.93f, 0.69f),
+            29,
             Color.white,
             TextAnchor.MiddleLeft,
             false);
@@ -961,69 +978,82 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
             theaterCard.transform,
             "Subheadline",
             "SUBHEADLINE",
-            new Vector2(0.23f, 0.16f),
-            new Vector2(0.75f, 0.38f),
-            14,
+            new Vector2(0.23f, 0.14f),
+            new Vector2(0.73f, 0.36f),
+            15,
             PixelUIKit.Mint,
             TextAnchor.MiddleLeft,
             true);
 
-        // Slide Progress Pips (4 chapters) on bottom-right of chapter banner
         for (int i = 0; i < 4; i++)
         {
-            float x0 = 0.77f + i * 0.048f;
-            _prologuePips[i] = CreatePanel(theaterCard.transform, "SlidePip_" + i, new Vector2(x0, 0.20f), new Vector2(x0 + 0.038f, 0.30f), PixelUIKit.BorderSlate);
+            float x0 = 0.755f + i * 0.046f;
+            _prologuePips[i] = CreatePanel(theaterCard.transform, "SlidePip_" + i, new Vector2(x0, 0.19f), new Vector2(x0 + 0.036f, 0.29f), PixelUIKit.BorderSlate);
         }
 
-        // Live 2D Stage Telemetry Pill floating just above the Story Dialogue Deck
-        var stagePill = PixelUIKit.CreateSteppedPanel(
-            _prologueRoot.transform,
-            "LiveStageCaptionPill",
-            new Vector2(0.14f, 0.355f),
-            new Vector2(0.58f, 0.398f),
-            new Color32(6, 20, 34, 235),
-            new Color32(0, 240, 255, 255),
-            new Color32(0, 0, 0, 0),
-            2);
-        stagePill.raycastTarget = false;
+        // Live 2D Stage Caption Pill floating cleanly above Dialog_Box
+        var stagePill = CreatePanel(_prologueRoot.transform, "LiveStageCaptionPill", new Vector2(0.145f, 0.352f), new Vector2(0.495f, 0.394f), new Color32(4, 16, 26, 238));
+        CreatePanel(stagePill.transform, "StageSlash", Vector2.zero, new Vector2(0.015f, 1f), ColCrimsonPink);
         _prologueStageCaptionText = PixelUIKit.CreatePixelLabel(
             stagePill.transform,
             "StageCaptionText",
             "Prolog 1/4  •  Bunker Safe Zone",
-            new Vector2(0.04f, 0.08f),
-            new Vector2(0.96f, 0.92f),
-            12,
-            PixelUIKit.Cyan,
+            new Vector2(0.035f, 0.06f),
+            new Vector2(0.97f, 0.94f),
+            13,
+            ColElectricCyan,
             TextAnchor.MiddleLeft,
             true);
 
-        // Bottom Story Dialogue Deck (0.14..0.86 X, 0.04..0.35 Y) with RectMask2D so text never overflows
-        var dialogDeck = PixelUIKit.CreateSteppedPanel(
+        // Bottom Hand-Inked Story Dialog_Box (NO RectMask2D so edge wave + Info_2 overlap cleanly)
+        var dialogDeck = CreateSpritePanel(
             _prologueRoot.transform,
             "StoryDialogDeck",
-            new Vector2(0.14f, 0.04f),
-            new Vector2(0.86f, 0.35f),
-            new Color32(10, 18, 34, 246),
-            new Color32(0, 225, 255, 255),
-            new Color32(6, 10, 18, 255),
-            5);
-        dialogDeck.gameObject.AddComponent<RectMask2D>();
+            sprDialogBox,
+            new Vector2(0.145f, 0.032f),
+            new Vector2(0.855f, 0.342f),
+            Color.white);
+        if (sprDialogBox == null) dialogDeck.color = new Color32(12, 16, 22, 248);
+        dialogDeck.preserveAspect = false;
+        dialogDeck.raycastTarget = true;
+        AttachEdgeWave(dialogDeck.gameObject, ampY: 2.2f, ampX: 1.4f, topStart: 0.88f, botEnd: 0.12f, sideW: 0.04f, phase: 0.9f);
 
-        // Click anywhere on dialog deck to advance
+        if (sprDisc != null)
+        {
+            var wm = CreateSpritePanel(dialogDeck.transform, "DialogDiscWatermark", sprDisc, new Vector2(0.76f, 0.06f), new Vector2(0.98f, 0.92f), new Color(0.45f, 0.90f, 1f, 0.08f));
+            wm.preserveAspect = true;
+        }
+
         var deckBtn = dialogDeck.gameObject.AddComponent<Button>();
         deckBtn.transition = Selectable.Transition.None;
         deckBtn.onClick.AddListener(AdvanceOrSkipPrologueSlide);
 
-        // Operator Portrait Box inside Dialog Deck
-        var portraitBox = PixelUIKit.CreateSteppedPanel(
+        // Overlapping Stark-White Info_2 Speaker Nameplate on Top-Left of Dialog_Box
+        var speakerPlate = CreateSpritePanel(
             dialogDeck.transform,
-            "PortraitBox",
-            new Vector2(0.03f, 0.14f),
-            new Vector2(0.19f, 0.86f),
-            new Color32(16, 30, 52, 255),
-            new Color32(0, 240, 255, 255),
-            new Color32(8, 14, 24, 255),
-            3);
+            "PrologueSpeaker_Info_2",
+            sprInfo2,
+            new Vector2(0.028f, 0.86f),
+            new Vector2(0.375f, 1.11f),
+            Color.white);
+        speakerPlate.preserveAspect = false;
+        AttachEdgeWave(speakerPlate.gameObject, ampY: 2.0f, ampX: 1.2f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 1.6f);
+
+        _prologueSpeakerText = PixelUIKit.CreatePixelLabel(
+            speakerPlate.transform,
+            "SpeakerName",
+            "ARIA-7",
+            new Vector2(0.11f, 0.22f),
+            new Vector2(0.89f, 0.82f),
+            21,
+            ColInkDark,
+            TextAnchor.MiddleCenter,
+            false);
+
+        // Operator Portrait Frame inside Dialog_Box
+        var portraitBox = CreatePanel(dialogDeck.transform, "PortraitBox", new Vector2(0.032f, 0.13f), new Vector2(0.185f, 0.81f), new Color32(4, 18, 28, 245));
+        CreatePanel(portraitBox.transform, "PortBorderTop", new Vector2(0f, 0.96f), Vector2.one, ColElectricCyan);
+        CreatePanel(portraitBox.transform, "PortBorderLeft", Vector2.zero, new Vector2(0.03f, 1f), ColElectricCyan);
 
         var portGo = new GameObject("SpeakerPortrait", typeof(RectTransform), typeof(Image));
         portGo.transform.SetParent(portraitBox.transform, false);
@@ -1036,41 +1066,30 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
         _prologuePortraitImg.sprite = GetOperatorPortraitSprite();
         _prologuePortraitImg.preserveAspect = true;
 
-        _prologueSpeakerText = PixelUIKit.CreatePixelLabel(
-            dialogDeck.transform,
-            "SpeakerName",
-            "ARIA-7",
-            new Vector2(0.22f, 0.74f),
-            new Vector2(0.96f, 0.91f),
-            20,
-            PixelUIKit.Cyan,
-            TextAnchor.MiddleLeft,
-            false);
-
         _prologueBodyText = PixelUIKit.CreatePixelLabel(
             dialogDeck.transform,
             "BodyText",
             "",
-            new Vector2(0.22f, 0.24f),
-            new Vector2(0.95f, 0.72f),
-            18,
-            PixelUIKit.TextWhite,
+            new Vector2(0.208f, 0.23f),
+            new Vector2(0.952f, 0.81f),
+            21,
+            Color.white,
             TextAnchor.UpperLeft,
             true);
         _prologueBodyText.horizontalOverflow = HorizontalWrapMode.Wrap;
         _prologueBodyText.verticalOverflow = VerticalWrapMode.Truncate;
         _prologueBodyText.resizeTextForBestFit = true;
-        _prologueBodyText.resizeTextMinSize = 12;
-        _prologueBodyText.resizeTextMaxSize = 18;
-        _prologueBodyText.lineSpacing = 1.16f;
+        _prologueBodyText.resizeTextMinSize = 14;
+        _prologueBodyText.resizeTextMaxSize = 21;
+        _prologueBodyText.lineSpacing = 1.18f;
 
         _prologueContinueText = PixelUIKit.CreatePixelLabel(
             dialogDeck.transform,
             "ContinuePrompt",
             "[SPACE / ENTER / KLIK] LANJUT >>",
-            new Vector2(0.45f, 0.06f),
-            new Vector2(0.96f, 0.22f),
-            15,
+            new Vector2(0.42f, 0.06f),
+            new Vector2(0.955f, 0.21f),
+            16,
             PixelUIKit.Mint,
             TextAnchor.MiddleRight,
             false);
@@ -1078,33 +1097,90 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
 
     private void BuildInteractiveTutorialUI()
     {
+        Sprite sprDialogBox = Resources.Load<Sprite>("UI_UX/Dialogue/Dialog_Box");
+        Sprite sprInfo2 = Resources.Load<Sprite>("UI_UX/MainMenu/Info_2");
+        Sprite sprBtn3 = Resources.Load<Sprite>("UI_UX/MainMenu/Button_3");
+        Sprite sprBtn3Hover = Resources.Load<Sprite>("UI_UX/MainMenu/Button_3_Hover");
+
         _tutorialRoot = new GameObject("InteractiveTutorial_Root", typeof(RectTransform));
         _tutorialRoot.transform.SetParent(transform, false);
         StretchFull(_tutorialRoot.GetComponent<RectTransform>());
 
-        // Compact Top-Center Tactical Comms Card (non-raycast-blocking) with RectMask2D so dialogue never overflows outside
-        var card = PixelUIKit.CreateSteppedPanel(
-            _tutorialRoot.transform,
-            "TutorialCommsCard",
-            new Vector2(0.20f, 0.72f),
-            new Vector2(0.80f, 0.94f),
-            new Color32(10, 18, 32, 238),
-            new Color32(0, 240, 255, 255),
-            new Color32(6, 12, 22, 255),
-            4);
-        card.raycastTarget = false;
-        card.gameObject.AddComponent<RectMask2D>();
+        // Compact Bottom-Center Hand-Inked Dialog_Box (880 x 226 -> leaves Top-Left HUD & Bottom-Right Status clear!)
+        var cardGo = new GameObject("TutorialCommsCard", typeof(RectTransform), typeof(Image));
+        cardGo.transform.SetParent(_tutorialRoot.transform, false);
+        var cardRt = cardGo.GetComponent<RectTransform>();
+        cardRt.anchorMin = new Vector2(0.5f, 0f);
+        cardRt.anchorMax = new Vector2(0.5f, 0f);
+        cardRt.pivot = new Vector2(0.5f, 0f);
+        cardRt.anchoredPosition = new Vector2(0f, 22f);
+        cardRt.sizeDelta = new Vector2(880f, 226f);
 
-        // Operator Portrait on Left
-        var portBox = PixelUIKit.CreateSteppedPanel(
+        var card = cardGo.GetComponent<Image>();
+        card.sprite = sprDialogBox;
+        card.color = sprDialogBox != null ? Color.white : new Color32(12, 16, 22, 245);
+        card.preserveAspect = false;
+        card.raycastTarget = false;
+        AttachEdgeWave(cardGo, ampY: 2.0f, ampX: 1.2f, topStart: 0.88f, botEnd: 0.12f, sideW: 0.04f, phase: 0.5f);
+
+        // Overlapping Top-Left Stark-White Info_2 Operator Nameplate
+        var opPlate = CreateSpritePanel(
             card.transform,
-            "OperatorHoloBox",
-            new Vector2(0.02f, 0.14f),
-            new Vector2(0.15f, 0.88f),
-            new Color32(16, 30, 52, 255),
-            new Color32(54, 245, 155, 255),
-            new Color32(8, 14, 24, 255),
-            3);
+            "TutorialOperator_Info_2",
+            sprInfo2,
+            new Vector2(0.032f, 0.845f),
+            new Vector2(0.395f, 1.125f),
+            Color.white);
+        opPlate.preserveAspect = false;
+        AttachEdgeWave(opPlate.gameObject, ampY: 1.8f, ampX: 1.1f, topStart: 0.78f, botEnd: 0.22f, sideW: 0.05f, phase: 1.3f);
+
+        PixelUIKit.CreatePixelLabel(
+            opPlate.transform,
+            "OperatorName",
+            "OPERATOR // ARIA-7",
+            new Vector2(0.11f, 0.22f),
+            new Vector2(0.89f, 0.82f),
+            18,
+            ColInkDark,
+            TextAnchor.MiddleCenter,
+            false);
+
+        // Step Tag Badge next to Operator Nameplate (dark-ink fill so Mint/Cyan text stays crisp)
+        var tagBadge = CreatePanel(card.transform, "StepTagBadge", new Vector2(0.405f, 0.825f), new Vector2(0.618f, 0.965f), new Color32(4, 18, 28, 245));
+        CreatePanel(tagBadge.transform, "TagSlash", Vector2.zero, new Vector2(0.03f, 1f), ColElectricCyan);
+        _tutStepTagText = PixelUIKit.CreatePixelLabel(
+            tagBadge.transform,
+            "StepTag",
+            "LATIHAN 1 / 5",
+            new Vector2(0.06f, 0f),
+            new Vector2(0.96f, 1f),
+            14,
+            ColElectricCyan,
+            TextAnchor.MiddleLeft,
+            true);
+
+        // 5 Step Progress Pips
+        for (int i = 0; i < 5; i++)
+        {
+            float x0 = 0.628f + i * 0.028f;
+            _tutStepPips[i] = CreatePanel(card.transform, "TutPip_" + i, new Vector2(x0, 0.855f), new Vector2(x0 + 0.022f, 0.935f), PixelUIKit.BorderSlate);
+        }
+
+        // Top-Right Hand-Inked Skip Button (Button_3 / Button_3_Hover)
+        BuildHandInkedSkipButton(
+            card.transform,
+            "SkipTutBtn",
+            sprBtn3,
+            sprBtn3Hover,
+            "[TAB] LEWATI",
+            new Vector2(0.778f, 0.815f),
+            new Vector2(0.968f, 1.015f),
+            SkipCurrentMode);
+
+        // Left Framed Operator Portrait
+        var portBox = CreatePanel(card.transform, "OperatorHoloBox", new Vector2(0.034f, 0.12f), new Vector2(0.175f, 0.79f), new Color32(4, 18, 28, 245));
+        CreatePanel(portBox.transform, "PortCyanTop", new Vector2(0f, 0.95f), Vector2.one, ColElectricCyan);
+        CreatePanel(portBox.transform, "PortMintLeft", Vector2.zero, new Vector2(0.035f, 1f), PixelUIKit.Mint);
 
         var portGo = new GameObject("OperatorAvatar", typeof(RectTransform), typeof(Image));
         portGo.transform.SetParent(portBox.transform, false);
@@ -1117,45 +1193,14 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
         _tutPortraitImg.sprite = GetOperatorPortraitSprite();
         _tutPortraitImg.preserveAspect = true;
 
-        // 5 Step Pips in top-right of card
-        for (int i = 0; i < 5; i++)
-        {
-            float x0 = 0.62f + i * 0.042f;
-            _tutStepPips[i] = CreatePanel(card.transform, "TutPip_" + i, new Vector2(x0, 0.82f), new Vector2(x0 + 0.034f, 0.90f), PixelUIKit.BorderSlate);
-        }
-
-        // Skip Tutorial small button
-        var skipBtnGo = PixelUIKit.CreateSteppedPanel(
-            card.transform,
-            "SkipTutBtn",
-            new Vector2(0.845f, 0.76f),
-            new Vector2(0.985f, 0.94f),
-            new Color32(22, 34, 56, 255),
-            new Color32(80, 110, 150, 255),
-            new Color32(10, 16, 28, 255),
-            2);
-        var skipBtn = skipBtnGo.gameObject.AddComponent<Button>();
-        skipBtn.onClick.AddListener(SkipCurrentMode);
-        PixelUIKit.CreatePixelLabel(skipBtnGo.transform, "Lbl", "[TAB] LEWATI", Vector2.zero, Vector2.one, 12, PixelUIKit.TextMuted, TextAnchor.MiddleCenter, true);
-
-        _tutStepTagText = PixelUIKit.CreatePixelLabel(
-            card.transform,
-            "StepTag",
-            "LATIHAN 1 / 5",
-            new Vector2(0.17f, 0.76f),
-            new Vector2(0.61f, 0.93f),
-            14,
-            PixelUIKit.Cyan,
-            TextAnchor.MiddleLeft,
-            true);
-
+        // Right Column Content
         _tutTitleText = PixelUIKit.CreatePixelLabel(
             card.transform,
             "StepTitle",
             "GERAK & DOUBLE JUMP",
-            new Vector2(0.17f, 0.56f),
-            new Vector2(0.83f, 0.77f),
-            22,
+            new Vector2(0.195f, 0.61f),
+            new Vector2(0.77f, 0.81f),
+            24,
             Color.white,
             TextAnchor.MiddleLeft,
             false);
@@ -1164,35 +1209,36 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
             card.transform,
             "StepDialogue",
             "",
-            new Vector2(0.17f, 0.26f),
-            new Vector2(0.96f, 0.56f),
-            15,
-            PixelUIKit.TextWhite,
+            new Vector2(0.195f, 0.30f),
+            new Vector2(0.955f, 0.61f),
+            18,
+            new Color32(216, 244, 255, 255),
             TextAnchor.MiddleLeft,
             true);
         _tutDialogueText.horizontalOverflow = HorizontalWrapMode.Wrap;
         _tutDialogueText.verticalOverflow = VerticalWrapMode.Truncate;
         _tutDialogueText.resizeTextForBestFit = true;
-        _tutDialogueText.resizeTextMinSize = 11;
-        _tutDialogueText.resizeTextMaxSize = 15;
+        _tutDialogueText.resizeTextMinSize = 13;
+        _tutDialogueText.resizeTextMaxSize = 18;
         _tutDialogueText.lineSpacing = 1.15f;
 
-        // Keycap highlight bar at bottom of card
-        var keyBadge = CreatePanel(card.transform, "KeyBadgeBg", new Vector2(0.17f, 0.07f), new Vector2(0.64f, 0.23f), new Color(0f, 0.94f, 1f, 0.14f));
+        // Bottom Keycap Highlight Strip
+        var keyBadge = CreatePanel(card.transform, "KeyBadgeBg", new Vector2(0.195f, 0.10f), new Vector2(0.640f, 0.27f), new Color32(4, 24, 36, 240));
+        CreatePanel(keyBadge.transform, "KeyAccent", Vector2.zero, new Vector2(0.015f, 1f), ColElectricCyan);
         _tutKeyCapText = PixelUIKit.CreatePixelLabel(
             keyBadge.transform,
             "KeyCapText",
             "[A / D] GERAK  +  [SPACE 2x] JUMP",
-            new Vector2(0.03f, 0f),
+            new Vector2(0.035f, 0f),
             new Vector2(0.97f, 1f),
-            14,
-            PixelUIKit.Mint,
+            15,
+            new Color32(250, 204, 21, 255),
             TextAnchor.MiddleLeft,
             false);
 
-        // Progress Bar on bottom right
-        var progBg = CreatePanel(card.transform, "ProgBg", new Vector2(0.66f, 0.09f), new Vector2(0.97f, 0.21f), new Color(0.05f, 0.09f, 0.16f, 1f));
-        var progFill = CreatePanel(progBg.transform, "ProgFill", Vector2.zero, new Vector2(0.1f, 1f), PixelUIKit.Mint);
+        // Bottom-Right Progress Bar
+        var progBg = CreatePanel(card.transform, "ProgBg", new Vector2(0.655f, 0.11f), new Vector2(0.958f, 0.26f), new Color32(6, 16, 26, 245));
+        var progFill = CreatePanel(progBg.transform, "ProgFill", Vector2.zero, new Vector2(0.03f, 1f), ColCrimsonPink);
         _tutProgressFillRt = progFill.rectTransform;
 
         _tutObjectiveText = PixelUIKit.CreatePixelLabel(
@@ -1201,10 +1247,93 @@ public class CyberOpeningAndTutorialUI : MonoBehaviour
             "PROGRES LATIHAN",
             new Vector2(0.04f, 0f),
             new Vector2(0.96f, 1f),
-            11,
+            12,
             Color.white,
             TextAnchor.MiddleCenter,
             true);
+    }
+
+    private static void BuildHandInkedSkipButton(
+        Transform parent,
+        string name,
+        Sprite normalSpr,
+        Sprite hoverSpr,
+        string label,
+        Vector2 aMin,
+        Vector2 aMax,
+        Action onClick)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
+        go.transform.SetParent(parent, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = aMin;
+        rt.anchorMax = aMax;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+
+        var img = go.GetComponent<Image>();
+        img.sprite = normalSpr;
+        img.color = normalSpr != null ? Color.white : ColCrimsonPink;
+        img.preserveAspect = false;
+        img.raycastTarget = true;
+        AttachEdgeWave(go, ampY: 1.8f, ampX: 1.0f, topStart: 0.74f, botEnd: 0.28f, sideW: 0.06f, phase: 1.5f);
+
+        var lbl = PixelUIKit.CreatePixelLabel(
+            go.transform,
+            "Lbl",
+            label,
+            new Vector2(0.18f, 0.24f),
+            new Vector2(0.90f, 0.80f),
+            15,
+            Color.white,
+            TextAnchor.MiddleCenter,
+            false);
+
+        var btn = go.GetComponent<Button>();
+        btn.transition = Selectable.Transition.None;
+        btn.targetGraphic = img;
+        btn.onClick.AddListener(() => onClick?.Invoke());
+
+        var trig = go.AddComponent<EventTrigger>();
+        var enter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+        enter.callback.AddListener(_ =>
+        {
+            if (hoverSpr != null) img.sprite = hoverSpr;
+            lbl.color = Color.black;
+        });
+        trig.triggers.Add(enter);
+
+        var exit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+        exit.callback.AddListener(_ =>
+        {
+            if (normalSpr != null) img.sprite = normalSpr;
+            lbl.color = Color.white;
+        });
+        trig.triggers.Add(exit);
+    }
+
+    private static void AttachEdgeWave(GameObject go, float ampY, float ampX, float topStart, float botEnd, float sideW, float phase)
+    {
+        var wave = go.AddComponent<UIWaterWaveEffect>();
+        wave.edgeOnly = true;
+        wave.segmentsX = 22;
+        wave.segmentsY = 6;
+        wave.amplitudeY = ampY;
+        wave.amplitudeX = ampX;
+        wave.frequencyX = 14f;
+        wave.frequencyY = 6.5f;
+        wave.waveSpeed = 2.3f;
+        wave.phaseOffset = phase;
+        wave.topEdgeStart = topStart;
+        wave.bottomEdgeEnd = botEnd;
+        wave.sideEdgeWidth = sideW;
+    }
+
+    private static Image CreateSpritePanel(Transform parent, string name, Sprite sprite, Vector2 min, Vector2 max, Color color)
+    {
+        var img = CreatePanel(parent, name, min, max, color);
+        img.sprite = sprite;
+        return img;
     }
 
     private static void StretchFull(RectTransform rt)

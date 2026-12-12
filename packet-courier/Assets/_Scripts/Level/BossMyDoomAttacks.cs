@@ -22,7 +22,9 @@ public class BossFloorSpike : MonoBehaviour
 
     private SpriteRenderer _spikeSr;
     private SpriteRenderer _warnSr;
+    private SpriteRenderer _beamSr;
     private BoxCollider2D _col;
+    private float _rumbleTimer;
 
     private static Sprite _pixelSprite;
     private static Sprite GetPixelSprite()
@@ -73,15 +75,26 @@ public class BossFloorSpike : MonoBehaviour
         _timer = _telegraphDuration;
         _stage = 0;
 
-        // Ground warning strip + vertical faint warning beam
+        // Jagged floor warning strip + vertical crimson laser warning pillar
         var warnGo = new GameObject("SpikeWarning");
         warnGo.transform.SetParent(transform, false);
-        warnGo.transform.localPosition = new Vector3(0f, 0.10f, 0f);
-        warnGo.transform.localScale = new Vector3(1.15f, 0.22f, 1f);
+        warnGo.transform.localPosition = new Vector3(0f, 0.12f, 0f);
+        warnGo.transform.localScale = new Vector3(1.25f, 0.85f, 1f);
         _warnSr = warnGo.AddComponent<SpriteRenderer>();
-        _warnSr.sprite = GetPixelSprite();
-        _warnSr.color = new Color(1f, 0.16f, 0.25f, 0.72f);
+        _warnSr.sprite = CombatAttackFeel.GetJaggedHazardSprite();
+        _warnSr.color = new Color(1f, 0.16f, 0.25f, 0.78f);
         _warnSr.sortingOrder = 13;
+
+        var beamGo = new GameObject("SpikeWarningBeam");
+        beamGo.transform.SetParent(transform, false);
+        beamGo.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+        beamGo.transform.localScale = new Vector3(0.24f, 2.5f, 1f);
+        _beamSr = beamGo.AddComponent<SpriteRenderer>();
+        _beamSr.sprite = GetPixelSprite();
+        _beamSr.color = new Color(1f, 0.08f, 0.28f, 0.28f);
+        _beamSr.sortingOrder = 12;
+
+        CombatAttackFeel.SpawnGroundCrack(new Vector3(transform.position.x, _floorY + 0.06f, 0f), new Color(1f, 0.18f, 0.35f, 0.9f), 1.15f, _telegraphDuration + 0.1f);
 
         // Spike sprite renderer (hidden until eruption)
         var spGo = new GameObject("SpikeVisual");
@@ -108,12 +121,23 @@ public class BossFloorSpike : MonoBehaviour
 
         if (_stage == 0) // Warning telegraph on arena floor
         {
+            float p = 1f - Mathf.Clamp01(_timer / _telegraphDuration);
+            float pulse = 0.55f + 0.45f * Mathf.Sin(Time.time * 28f);
             if (_warnSr != null)
             {
-                float p = 1f - Mathf.Clamp01(_timer / _telegraphDuration);
-                float pulse = 0.55f + 0.45f * Mathf.Sin(Time.time * 28f);
-                _warnSr.color = Color.Lerp(new Color(1f, 0.25f, 0.25f, 0.55f), new Color(1f, 0.92f, 0.35f, 0.95f), p * pulse);
-                _warnSr.transform.localScale = new Vector3(Mathf.Lerp(1.25f, 0.85f, p), Mathf.Lerp(0.16f, 0.32f, p), 1f);
+                _warnSr.color = Color.Lerp(new Color(1f, 0.20f, 0.28f, 0.65f), new Color(1f, 0.92f, 0.35f, 0.98f), p * pulse);
+                _warnSr.transform.localScale = new Vector3(Mathf.Lerp(1.30f, 0.95f, p), Mathf.Lerp(0.75f, 1.15f, p), 1f);
+            }
+            if (_beamSr != null)
+            {
+                _beamSr.color = new Color(1f, 0.10f, 0.30f, Mathf.Lerp(0.18f, 0.52f, p) * pulse);
+                _beamSr.transform.localScale = new Vector3(Mathf.Lerp(0.42f, 0.12f, p), 2.5f, 1f);
+            }
+            _rumbleTimer -= Time.deltaTime;
+            if (_rumbleTimer <= 0f)
+            {
+                _rumbleTimer = 0.14f;
+                JuiceManager.SpawnRisingEmber(new Vector3(transform.position.x + Random.Range(-0.35f, 0.35f), _floorY + 0.1f, 0f), new Color(1f, 0.22f, 0.35f, 0.9f));
             }
             if (_timer <= 0f)
             {
@@ -148,6 +172,7 @@ public class BossFloorSpike : MonoBehaviour
         _stage = 1;
         _timer = _activeDuration;
         if (_warnSr != null) _warnSr.enabled = false;
+        if (_beamSr != null) _beamSr.enabled = false;
         if (_spikeSr != null) _spikeSr.enabled = true;
         if (_col != null) _col.enabled = true;
 
@@ -232,8 +257,11 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
     private float _age;
     private float _sparkTimer;
     private bool _dead;
+    private bool _reflected;
     private Transform _target;
+    private Transform _bossTarget;
     private SpriteRenderer _sr;
+    private TrailRenderer _trail;
 
     private static Material _cachedTrailMat;
     private static Material GetTrailMaterial()
@@ -301,6 +329,7 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         rb.gravityScale = 0f;
 
         var tr = gameObject.AddComponent<TrailRenderer>();
+        _trail = tr;
         tr.time = 0.22f;
         tr.startWidth = 0.30f;
         tr.endWidth = 0.02f;
@@ -338,7 +367,27 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
             }
         }
 
-        if (_homingDelay > 0f)
+        if (_reflected)
+        {
+            Transform steerTarget = _bossTarget;
+            if (steerTarget == null && BossTracker.ActiveBoss != null && !BossTracker.ActiveBoss.IsDead)
+                steerTarget = BossTracker.ActiveBoss.HitTransform;
+
+            if (steerTarget != null)
+            {
+                Vector2 toBoss = (Vector2)steerTarget.position - (Vector2)transform.position;
+                if (toBoss.sqrMagnitude > 0.02f)
+                {
+                    float curAngle = Mathf.Atan2(_velocity.y, _velocity.x) * Mathf.Rad2Deg;
+                    float wantAngle = Mathf.Atan2(toBoss.y, toBoss.x) * Mathf.Rad2Deg;
+                    float nextAngle = Mathf.MoveTowardsAngle(curAngle, wantAngle, 920f * dt);
+                    float rad = nextAngle * Mathf.Deg2Rad;
+                    _currentSpeed = Mathf.Max(_cruiseSpeed * 1.55f, _currentSpeed);
+                    _velocity = new Vector2(Mathf.Cos(rad), Mathf.Sin(rad)) * _currentSpeed;
+                }
+            }
+        }
+        else if (_homingDelay > 0f)
         {
             _homingDelay -= dt;
         }
@@ -375,7 +424,8 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
         if (_sparkTimer <= 0f)
         {
             _sparkTimer = 0.09f;
-            JuiceManager.SpawnRisingEmber(transform.position, new Color(1f, 0.24f, 0.38f, 0.85f));
+            Color emberCol = _reflected ? new Color(0f, 0.92f, 1f, 0.92f) : new Color(1f, 0.24f, 0.38f, 0.85f);
+            JuiceManager.SpawnRisingEmber(transform.position, emberCol);
         }
     }
 
@@ -389,18 +439,91 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
 
     public void TakeHit(int damage)
     {
-        if (_dead || damage <= 0) return;
-        // Player can slash homing missiles out of the sky!
-        JuiceManager.SpawnHitRing(transform.position, new Color(0.35f, 0.98f, 1f, 0.9f), 0.2f, 1.35f, 0.16f);
-        Explode(slicedByPlayer: true);
+        if (_dead || damage <= 0 || _reflected) return;
+        // Player slashes homing missile -> Deflect back into the Boss!
+        DeflectToBoss();
+    }
+
+    private void DeflectToBoss()
+    {
+        if (_reflected || _dead) return;
+
+        Transform bossTf = null;
+        if (BossTracker.ActiveBoss != null && !BossTracker.ActiveBoss.IsDead)
+            bossTf = BossTracker.ActiveBoss.HitTransform;
+        if (bossTf == null)
+        {
+            var grounded = FindAnyObjectByType<Boss_Grounded>();
+            if (grounded != null && !grounded.IsDead) bossTf = grounded.HitTransform;
+        }
+
+        if (bossTf == null)
+        {
+            JuiceManager.SpawnHitRing(transform.position, new Color(0.35f, 0.98f, 1f, 0.9f), 0.2f, 1.35f, 0.16f);
+            Explode(slicedByPlayer: true);
+            return;
+        }
+
+        _reflected = true;
+        _bossTarget = bossTf;
+        _lifetime = 2.8f;
+        _age = 0f;
+        _currentSpeed = Mathf.Max(16f, _cruiseSpeed * 1.55f);
+
+        Vector2 dirToBoss = ((Vector2)bossTf.position - (Vector2)transform.position);
+        if (dirToBoss.sqrMagnitude < 0.01f) dirToBoss = -_velocity;
+        _velocity = dirToBoss.normalized * _currentSpeed;
+        AlignToVelocity();
+
+        Color cyan = new Color(0f, 0.92f, 1f, 1f);
+        if (_sr != null) _sr.color = cyan;
+        if (_trail != null)
+        {
+            _trail.startColor = new Color(0f, 0.94f, 1f, 0.96f);
+            _trail.endColor = new Color(0.25f, 1f, 1f, 0f);
+        }
+
+        JuiceManager.Hitstop(0.045f);
+        JuiceManager.ZoomPunch(-0.14f);
+        JuiceManager.Shake(0.20f);
+        CombatAttackFeel.SpawnParryGlint(transform.position, cyan, 1.35f, playSound: false);
+        AudioManager.PlayParry();
+        JuiceManager.SpawnHitRing(transform.position, cyan, 0.25f, 1.85f, 0.20f);
+        JuiceManager.SpawnDamageNumber(transform.position + Vector3.up * 0.45f, "DEFLECT!", cyan, 1.15f);
     }
 
     private void OnTriggerEnter2D(Collider2D other)
     {
         if (_dead || other == null) return;
-        if (other.GetComponentInParent<Boss_Grounded>() != null) return;
         if (other.GetComponentInParent<BossHomingMissile>() != null) return;
         if (other.GetComponentInParent<BossFloorSpike>() != null) return;
+
+        var boss = other.GetComponentInParent<Boss_Grounded>();
+        if (boss != null)
+        {
+            if (!_reflected) return;
+            if (!boss.IsDead)
+            {
+                boss.TakeHit(2);
+                Color cyan = new Color(0f, 0.94f, 1f, 1f);
+                JuiceManager.Hitstop(0.055f);
+                JuiceManager.Shake(0.32f);
+                JuiceManager.SpawnHitRing(transform.position, cyan, 0.35f, 2.5f, 0.22f);
+                JuiceManager.SpawnDamageNumber(transform.position + Vector3.up * 0.65f, "COUNTER x2!", cyan, 1.28f);
+                Explode(slicedByPlayer: true);
+            }
+            return;
+        }
+
+        if (_reflected)
+        {
+            // Reflected missile passes cleanly over the player and only pops on solid walls or the boss
+            if (_age > 0.16f && !other.isTrigger && other.GetComponentInParent<PlayerController>() == null && other.GetComponent<PlatformEffector2D>() == null)
+            {
+                Explode(slicedByPlayer: true);
+            }
+            return;
+        }
 
         var ph = other.GetComponentInParent<PlayerHealth>();
         if (ph != null && !ph.isDead && !SafeZone.IsPlayerSafe)
@@ -409,7 +532,7 @@ public class BossHomingMissile : MonoBehaviour, IEnemyDamageable
             if (combat != null && combat.IsParrying)
             {
                 combat.OnParrySuccess(_damage, PlayerHealth.DamageType.TTLDamage);
-                Explode(slicedByPlayer: true);
+                DeflectToBoss();
                 return;
             }
             if (!ph.IsInvulnerable)
